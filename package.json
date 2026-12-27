@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node tools/serve.mjs",
     "test": "node --test",
-    "train": "node tools/train.mjs"
+    "train": "node tools/train.mjs",
+    "train:dense": "node tools/train-dense.mjs"
   }
 }

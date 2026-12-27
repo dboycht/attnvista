@@ -1441,3 +1441,26 @@ footer span {
   #export-experiment { padding: 0 4px; }
   #export-experiment span { display: none; }
 }
+
+.model-picker select { font-size: 11px; min-width: 110px; }
+#model-status { margin: -4px 0 10px; padding: 7px 9px; border: 1px solid var(--stroke); border-radius: 8px; color: var(--mint-text); background: #15262a; font-size: 12px; }
+.train-intro { display: grid; justify-items: start; gap: 9px; padding: 9px; }
+.train-intro p, .train-overview p, .train-notes p { color: var(--muted); font-size: 12px; }
+.train-intro button { padding: 6px 10px; }
+.train-overview { display: flex; justify-content: space-between; align-items: start; gap: 9px; margin-bottom: 12px; }
+.train-overview h3 { font-size: 15px; margin-bottom: 4px; }
+.train-chart { border: 1px solid var(--stroke); border-radius: 9px; background: #101d23; padding: 9px; }
+.train-chart canvas { display: block; width: 100%; height: auto; cursor: crosshair; }
+.train-legend { display: flex; flex-wrap: wrap; gap: 7px; color: var(--muted); font-size: 10px; }
+.train-legend span::before { content: ''; display: inline-block; width: 8px; height: 3px; vertical-align: middle; margin-right: 3px; background: var(--mint); }
+.train-legend span:nth-child(2)::before { background: #c5bdff; }
+.train-legend span:nth-child(3)::before { background: #ffce79; }
+.train-scrub { color: var(--muted); font-size: 11px; display: flex; align-items: center; gap: 10px; }
+.train-scrub input { flex: 1; min-width: 0; }
+.train-notes { margin-top: 10px; font-size: 12px; }
+.train-notes summary { cursor: pointer; }
+.train-notes p { margin-top: 5px; }
+@media(max-width:650px) {
+  .model-picker select { min-width: 0; max-width: 128px; font-size: 10px; padding: 3px 5px; }
+  .top-meta { gap: 5px; }
+}

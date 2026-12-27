@@ -224,8 +224,47 @@ try {
   await evaluate('window.scrollTo(0,0)');
   assert.equal(await evaluate('document.documentElement.scrollWidth'),390);
   await snap('comparison-390x844.png');
+  await viewport(1440,960);
+  await click(byStage('training'));
+  assert.ok(await evaluate('Boolean(document.querySelector(\'[data-action="load-dense"]\'))'));
+  await click('[data-action="load-dense"]');
+  for (let attempts=0; attempts<50; attempts++) {
+    if (await evaluate('Boolean(document.querySelector("#training-chart"))')) break;
+    await delay(100);
+  }
+  assert.equal(await evaluate('document.querySelector("#model-select").value'),'dense');
+  assert.equal(await evaluate('Number(document.querySelector("#training-chart").dataset.epoch)'),10);
+  assert.match(await text('#training-epoch-detail'),/3\.234/);
+  await evaluate('window.scrollTo(0,0)');
+  await snap('training-1440x960.png');
+  await change('#training-epoch','0','input');
+  assert.match(await text('#training-epoch-detail'),/6\.263/);
+  await click('#training-chart');
+  assert.ok(await evaluate('Number(document.querySelector("#training-chart").dataset.epoch)>0'));
+  await viewport(390,844,true);
+  await evaluate('document.querySelector("#training-chart").scrollIntoView({block:"center"})');
+  assert.equal(await evaluate('document.documentElement.scrollWidth'),390);
+  await snap('training-390x844.png');
+  await viewport(1440,960);
+  const trainingExport = await download('attnvista-training-step-1.json');
+  assert.equal(trainingExport.model.variant,'dense');
+  assert.equal(trainingExport.model.weights.checkpointVersion,1);
+  assert.notDeepEqual(trainingExport.current.trace.logits,attentionExport.current.trace.logits);
+  assert.equal(trainingExport.model.weights.training.selectedEpoch,10);
+  await click(byStage('cache'));
+  await click('#next');
+  assert.match(await text('.checks'),/0\.00e\+0/);
+  await click(byStage('compare'));
+  await click('[data-pair="copy"]');
+  assert.equal(await evaluate('document.querySelectorAll(".compare-metrics strong")[3].textContent'),'0.000');
+  await change('#model-select','readout');
+  for (let attempts=0; attempts<50; attempts++) {
+    if (await evaluate('!document.querySelector("#model-select").disabled')) break;
+    await delay(100);
+  }
+  assert.equal(await evaluate('document.querySelector("#model-select").value'),'readout');
   assert.deepEqual(errors,[]);
-  console.log('Chromium browser checks passed; eight viewport screenshots saved.');
+  console.log('Chromium browser checks passed; ten viewport screenshots saved.');
 } finally {
   await cdp('Browser.close').catch(() => browser.kill());
 }

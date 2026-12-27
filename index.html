@@ -11,7 +11,7 @@
   <header class="topbar">
     <a class="brand" href="/" aria-label="AttnVista 首页"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Attn<span>Vista</span></a>
     <span class="top-divider"></span><span class="top-label">Transformer 可视化实验台</span>
-    <div class="top-meta"><span class="local"><b></b>本地推理</span><span class="model-badge">AttnVista Tiny</span></div>
+    <div class="top-meta"><span class="local"><b></b>本地推理</span><label class="model-picker"><span class="sr-only">教学模型权重</span><select id="model-select" disabled><option value="readout">Tiny · 输出层训练</option><option value="dense">Tiny · 端到端训练</option></select></label></div>
   </header>
   <div class="shell">
     <aside class="sidebar" aria-label="模型结构">
@@ -20,13 +20,14 @@
       <nav id="pipeline" aria-label="计算阶段"></nav>
       <div class="rail-title advanced-title">进阶实验</div>
       <nav id="experiments" aria-label="进阶实验"></nav>
-      <details class="model-card"><summary><span class="model-icon" aria-hidden="true">⬡</span><span><strong>AttnVista Tiny</strong><small id="model-size">正在载入权重</small></span></summary><p>输出层用自写中英短句训练。其余权重按固定种子初始化，适合观察推理计算。</p><div id="train-stats"></div></details>
+      <details class="model-card"><summary><span class="model-icon" aria-hidden="true">⬡</span><span><strong id="model-name">AttnVista Tiny</strong><small id="model-size">正在载入权重</small></span></summary><p id="model-description">输出层用自写中英短句训练。其余权重按固定种子初始化，适合观察推理计算。</p><div id="train-stats"></div></details>
     </aside>
     <main>
       <section class="intro" aria-labelledby="page-title">
         <div><p class="eyebrow"><span></span> INTERACTIVE TRANSFORMER LAB</p><h1 id="page-title">看见模型如何<span>生成下一个词元</span></h1><p class="subtitle">输入一段文字，沿着 Transformer 的计算路径，查看每一步的真实数值。</p></div>
         <div class="architecture" aria-label="模型结构规格"><div><strong>2</strong><span>Transformer 层</span></div><div><strong>3</strong><span>Attention 头</span></div><div><strong>24</strong><span>向量宽度</span></div></div>
       </section>
+      <p id="model-status" role="status" hidden></p>
       <section class="panel composer" aria-labelledby="prompt-title">
         <div class="panel-heading"><h2 id="prompt-title">输入文本</h2><div class="presets" aria-label="输入示例"><button data-prompt="The sky is" type="button">The sky is</button><button data-prompt="天空是" type="button">天空是</button><button data-prompt="Once upon a time" type="button">Once upon a time</button></div></div>
         <form id="run-form"><div class="prompt-row"><label class="sr-only" for="prompt">输入文本</label><input id="prompt" value="The sky is" maxlength="256" autocomplete="off" spellcheck="false" aria-describedby="prompt-count prompt-error"><button id="run" class="primary" type="submit"><span aria-hidden="true">▶</span> 运行推理</button></div><p id="prompt-error" role="alert" hidden></p></form>

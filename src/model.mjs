@@ -61,12 +61,16 @@ export function softmax(values) {
 
 const add = (a, b) => a.map((value, i) => value + b[i]);
 const project = (matrix, input) => matrix.map((row) => dot(input, row));
-const gelu = (x) => 0.5 * x * (1 + Math.tanh(Math.sqrt(2 / Math.PI) * (x + 0.044715 * x ** 3)));
-function norm(input) {
+export const GELU_SCALE = Math.sqrt(2 / Math.PI);
+export const GELU_CUBIC = 0.044715;
+const gelu = (x) => 0.5 * x * (1 + Math.tanh(GELU_SCALE * (x + GELU_CUBIC * x ** 3)));
+function norm(input, affine) {
   const mean = input.reduce((sum, x) => sum + x, 0) / input.length;
   const centered = input.map((x) => x - mean);
   const scale = Math.sqrt(dot(centered, centered) / input.length + 1e-5);
-  return centered.map((x) => x / scale);
+  const standard = centered.map((x) => x / scale);
+  const value = affine ? standard.map((x, i) => x * affine.gain[i] + affine.bias[i]) : standard;
+  return {standard, scale, value};
 }
 
 export function rotate(input, position) {
@@ -152,7 +156,8 @@ export function createSession(model, options = {}) {
     for (const [index, block] of model.blocks.entries()) {
       const layer = layers[index];
       const input = stream;
-      const normalized = norm(input);
+      const attentionNorm = norm(input, block.normAttention);
+      const normalized = attentionNorm.value;
       const query = project(block.query, normalized);
       const key = project(block.key, normalized);
       const value = project(block.value, normalized);
@@ -172,13 +177,15 @@ export function createSession(model, options = {}) {
       const attentionOutput = project(block.output, attention.flatMap(({output}, h) =>
         h === ablated ? output.map(() => 0) : output));
       const residual = add(input, attentionOutput);
-      const ffnInput = norm(residual);
+      const ffnNorm = norm(residual, block.normFfn);
+      const ffnInput = ffnNorm.value;
       const ffn = feedForward(block, ffnInput, mode);
       stream = add(residual, ffn.output);
-      layer.rows.push({input, q, k, v, queries, keys, attention, attentionOutput, residual, ffnInput, ffn, output: stream});
+      layer.rows.push({input, attentionNorm, q, k, v, queries, keys, attention, attentionOutput, residual, ffnNorm, ffnInput, ffn, output: stream});
     }
-    const features = [...norm(stream), 1];
-    return {features, logits: project(model.output, features)};
+    const finalNorm = norm(stream, model.normOutput);
+    const features = [...finalNorm.value, 1];
+    return {features, finalNorm, logits: project(model.output, features)};
   }
 
   function trace(next) {

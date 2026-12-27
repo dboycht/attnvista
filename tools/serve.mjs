@@ -7,8 +7,11 @@ const assets = new Map([
   ['/src/style.css', ['src/style.css', 'text/css; charset=utf-8']],
   ['/src/app.mjs', ['src/app.mjs', 'text/javascript; charset=utf-8']],
   ['/src/compare.mjs', ['src/compare.mjs', 'text/javascript; charset=utf-8']],
+  ['/src/checkpoint.mjs', ['src/checkpoint.mjs', 'text/javascript; charset=utf-8']],
+  ['/src/training-report.mjs', ['src/training-report.mjs', 'text/javascript; charset=utf-8']],
   ['/src/model.mjs', ['src/model.mjs', 'text/javascript; charset=utf-8']],
-  ['/src/readout.json', ['src/readout.json', 'application/json; charset=utf-8']]
+  ['/src/readout.json', ['src/readout.json', 'application/json; charset=utf-8']],
+  ['/src/dense-checkpoint.json', ['src/dense-checkpoint.json', 'application/json; charset=utf-8']]
 ]);
 const root = new URL('../', import.meta.url);
 const headers = {

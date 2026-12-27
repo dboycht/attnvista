@@ -1,5 +1,7 @@
 import {BACKBONE_SEED, BOS, EOS, CONFIG, createModel, forward, generate, serializeExperiment, softmax} from './model.mjs';
 import {createComparison} from './compare.mjs';
+import {ARCHITECTURE_ID, CHECKPOINT_VERSION, loadCheckpoint, parameterCount, denseParameters} from './checkpoint.mjs';
+import {paintTraining, trainingMarkup} from './training-report.mjs';
 
 const $ = (id) => document.getElementById(id);
 const ui = {visual: $('visual'), lesson: $('lesson'), generation: $('generation'), prompt: $('prompt')};
@@ -19,10 +21,14 @@ const stages = {
   position: ['∠', '位置编码', '', '模型怎么区分词元位置？', 'RoPE 用位置决定旋转角，把每头 Q 和 K 的相邻维度成对旋转。绝对位置编码则在 Embedding 阶段加上正弦和余弦向量。', 'θᵢ = pos / 10000^(2i / dₕ)', '同一维度对的旋转保留向量长度。关闭位置编码后，模型仍然保留因果屏蔽。']
 };
 stages.compare = ['⇄', 'A/B 对比', '', '', '', '', ''];
+stages.training = ['↗', '训练记录', '', 'Loss 曲线能看出什么？', '训练集衡量模型对已见句子的拟合。验证集用来观察对留出句子的预测，并确定保存哪一轮的权重。', 'loss = −mean(log p[target])', '训练集和验证集在编码前按整句拆分。选择验证损失最低的轮次可以缓解过拟合。验证集已用于选轮，因此没有独立测试集指标。'];
 const flow = ['tokens', 'embedding', 'attention', 'ffn', 'logits', 'sampling'];
-const advanced = ['cache', 'moe', 'position', 'compare'];
+const advanced = ['cache', 'moe', 'position', 'compare', 'training'];
 let model;
 let trainingMetadata;
+let modelType = 'readout';
+let selectedEpoch;
+const modelLibrary = new Map();
 let frames = [];
 let settings;
 let activePrompt = '';
@@ -261,6 +267,11 @@ function showPosition() {
     inspector(`<strong>位置 ${qIndex()}</strong><span>${settings.position === 'rope' ? `首对旋转角 ${fixed(qIndex())} rad · 灰蓝为旋转前，薄荷绿为旋转后` : title[settings.position]}</span>`);
 }
 
+function showTraining() {
+  return trainingMarkup(modelType === 'dense' ? trainingMetadata : null,
+    modelType === 'dense' ? model.trainedParameters : 0, selectedEpoch);
+}
+
 function drawPlane(id, title, before, after) {
   const canvas = $(id);
   if (!canvas) return;
@@ -286,7 +297,7 @@ function drawPlane(id, title, before, after) {
 }
 
 const views = {architecture:showArchitecture, tokens:showTokens, embedding:showEmbedding, attention:showAttention, ffn:showFfn,
-  logits:showLogits, sampling:showSampling, cache:showCache, moe:showMoe, position:showPosition};
+  logits:showLogits, sampling:showSampling, cache:showCache, moe:showMoe, position:showPosition, training:showTraining};
 
 function render({keepFocus = false} = {}) {
   if (!frames.length) return;
@@ -315,6 +326,7 @@ function render({keepFocus = false} = {}) {
     drawPlane('q-plane','Q',row().q[head],row().queries[head]);
     drawPlane('k-plane','K',row().k[head],row().keys[head]);
   }
+  if (stage === 'training' && modelType === 'dense') drawTraining(selectedEpoch);
   const detailOpen = ui.lesson.querySelector('details')?.open;
   if (ui.lesson.dataset.stage !== stage) {
     ui.lesson.innerHTML = `<div class="lesson-title"><span class="lesson-icon" aria-hidden="true">${icon}</span><h2>${lessonTitle}</h2></div><p>${explanation}</p><div class="equation">${formula}</div><details ${detailOpen ? 'open' : ''}><summary>深入查看</summary><p>${further}</p></details>`;
@@ -404,6 +416,14 @@ ui.visual.addEventListener('toggle', (event) => {
   if (event.target.id === 'qkv-detail' && event.target.isConnected) detailed = event.target.open;
 }, true);
 ui.visual.addEventListener('click', (event) => {
+  if (event.target.id === 'training-chart') {
+    const canvas = event.target;
+    const bounds = canvas.getBoundingClientRect();
+    const progress = (event.clientX-bounds.left)/bounds.width;
+    const fraction = (progress-Number(canvas.dataset.firstX))/(Number(canvas.dataset.lastX)-Number(canvas.dataset.firstX));
+    drawTraining(Math.round(Math.min(1,Math.max(0,fraction))*(trainingMetadata.history.length-1)));
+    return;
+  }
   const button = event.target.closest('[data-action]');
   if (!button) return;
   const {action,value} = button.dataset;
@@ -427,10 +447,20 @@ ui.visual.addEventListener('click', (event) => {
     }
     case 'position': $('position').value = value; run({prompt:activePrompt,reset:false}); return;
     case 'enable-moe': $('mode').value = 'moe'; run({prompt:activePrompt,reset:false}); return;
+    case 'load-dense': void changeModel('dense'); return;
     default: return;
   }
   render({keepFocus:true});
 });
+ui.visual.addEventListener('input',(event) => {
+  if (event.target.id === 'training-epoch') drawTraining(+event.target.value);
+});
+
+function drawTraining(epoch) {
+  selectedEpoch = epoch;
+  $('training-epoch').value = epoch;
+  paintTraining($('training-chart'),$('training-epoch-detail'),trainingMetadata,epoch);
+}
 $('settings-toggle').addEventListener('click', () => {
   $('settings').hidden = !$('settings').hidden;
   $('settings-toggle').setAttribute('aria-expanded',String(!$('settings').hidden));
@@ -468,8 +498,11 @@ $('export-experiment').addEventListener('click', () => {
   const current = frame();
   const record = {
     model: {
-      name:'AttnVista Tiny', configuration:CONFIG, parameterCount:model.size, vocabularySize:model.tokens.size,
-      weights:{backbone:'seeded initialization', backboneSeed:BACKBONE_SEED, readout:'trained output projection and bias', training:trainingMetadata}
+      name:'AttnVista Tiny', variant:modelType, configuration:CONFIG, parameterCount:model.size, vocabularySize:model.tokens.size,
+      weights:modelType === 'dense' ?
+        {backbone:'end-to-end trained dense path', initializationSeed:BACKBONE_SEED, checkpointVersion:CHECKPOINT_VERSION, architecture:ARCHITECTURE_ID,
+          trainedParameters:model.trainedParameters, training:trainingMetadata} :
+        {backbone:'seeded initialization', backboneSeed:BACKBONE_SEED, readout:'trained output projection and bias', training:trainingMetadata}
     },
     prompt:activePrompt,
     inputTokens:model.tokens.encode(activePrompt),
@@ -477,7 +510,8 @@ $('export-experiment').addEventListener('click', () => {
     previousGeneratedTokens:frames.slice(0,frameIndex).map(({choice}) => choice.id),
     timeline:{step:frameIndex+1, totalSteps:frames.length, playbackMode:$('play-mode').value, stage},
     settings,
-    selection:{layer,head,query:qIndex(),key:kIndex(),matrixMode,logitMode,expertFocus},
+    selection:{layer,head,query:qIndex(),key:kIndex(),matrixMode,logitMode,expertFocus,
+      ...(stage === 'training' && modelType === 'dense' ? {epoch:selectedEpoch} : {})},
     current,
     ...(stage === 'compare' ? {comparison:comparison.snapshot()} : {})
   };
@@ -490,16 +524,69 @@ $('export-experiment').addEventListener('click', () => {
   $('export-status').textContent = '已交由浏览器保存实验记录。';
 });
 
-try {
-  const response = await fetch(new URL('./readout.json',import.meta.url));
+async function fetchJSON(path) {
+  const response = await fetch(new URL(path,import.meta.url));
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const {chars, output, metadata} = await response.json();
+  return response.json();
+}
+
+function showModelInfo() {
+  const dense = modelType === 'dense';
+  $('model-name').textContent = dense ? 'Tiny · 端到端训练' : 'Tiny · 输出层训练';
+  $('model-size').textContent = `${model.size.toLocaleString('en-US')} 个权重 · ${model.tokens.size} 个词元`;
+  $('model-description').textContent = dense ?
+    'Dense 路径从 Embedding 到 Logits 均参与训练。MoE 专家和路由器仍由固定种子初始化。' :
+    '输出层用自写中英短句训练。其余权重按固定种子初始化。';
+  $('train-stats').textContent = dense ?
+    `${model.trainedParameters.toLocaleString('en-US')} 个参数参与训练 · 保存第 ${trainingMetadata.selectedEpoch} 轮` :
+    `${trainingMetadata.sentences} 条短句 · 训练损失 ${trainingMetadata.initialLoss.toFixed(2)} → ${trainingMetadata.finalLoss.toFixed(2)}`;
+}
+
+async function changeModel(nextType) {
+  const picker = $('model-select');
+  if (picker.disabled || nextType === modelType) return;
+  stop();
+  picker.disabled = true;
+  const status = $('model-status');
+  status.hidden = false;
+  status.textContent = '正在载入模型权重…';
+  try {
+    if (!modelLibrary.has(nextType)) {
+      const {model:next,report} = loadCheckpoint(await fetchJSON('./dense-checkpoint.json'));
+      next.trainedParameters = parameterCount(denseParameters(next));
+      modelLibrary.set(nextType,{model:next,report});
+    }
+    const entry = modelLibrary.get(nextType);
+    if (entry.model.tokens.encode(activePrompt).length > CONFIG.context - 2) {
+      status.textContent = '当前提示在目标模型的词表下超过 46 个词元。请缩短并运行提示后再切换。';
+      return;
+    }
+    ({model,report:trainingMetadata} = entry);
+    modelType = nextType;
+    selectedEpoch = trainingMetadata.selectedEpoch;
+    showModelInfo();
+    validatePrompt();
+    run({prompt:activePrompt});
+    status.hidden = true;
+  } catch (error) {
+    status.textContent = '权重加载失败。请确认本地服务已更新后重试。';
+    console.error(error);
+  } finally {
+    picker.value = modelType;
+    picker.disabled = false;
+  }
+}
+$('model-select').addEventListener('change',(event) => void changeModel(event.target.value));
+
+try {
+  const {chars, output, metadata} = await fetchJSON('./readout.json');
   model = createModel(chars,output);
   trainingMetadata = metadata;
-  $('model-size').textContent = `${model.size.toLocaleString('en-US')} 个权重 · ${model.tokens.size} 个词元`;
-  $('train-stats').textContent = `${metadata.sentences} 条短句 · 训练损失 ${metadata.initialLoss.toFixed(2)} → ${metadata.finalLoss.toFixed(2)}`;
+  modelLibrary.set('readout',{model,report:trainingMetadata});
+  showModelInfo();
   validatePrompt();
   run();
+  $('model-select').disabled = false;
   $('export-experiment').disabled = false;
 } catch (error) {
   ui.visual.textContent = '教学权重加载失败。请通过 pnpm start 启动后刷新页面。';
