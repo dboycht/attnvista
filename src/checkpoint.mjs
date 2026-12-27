@@ -7,8 +7,8 @@ function affine() {
   return {gain:Array(CONFIG.width).fill(1), bias:Array(CONFIG.width).fill(0)};
 }
 
-export function createTrainableModel(chars) {
-  const model = createModel(chars);
+export function createTrainableModel(chars, initializationSeed = BACKBONE_SEED) {
+  const model = createModel(chars,undefined,initializationSeed);
   for (const block of model.blocks) {
     block.normAttention = affine();
     block.normFfn = affine();
@@ -40,14 +40,14 @@ function assignTensor(target, source, path) {
   if (Object.keys(source).length !== keys.length) throw new TypeError(`Invalid shape: ${path}`);
   for (const key of keys) {
     if (typeof target[key] === 'number') {
-      if (!Number.isFinite(source[key])) throw new TypeError(`Invalid weight: ${path}.${key}`);
+      if (!Number.isFinite(source[key]) || Math.abs(source[key]) > 64) throw new TypeError(`Invalid weight: ${path}.${key}`);
       target[key] = source[key];
     } else assignTensor(target[key],source[key],`${path}.${key}`);
   }
 }
 
 export function validateReport(report) {
-  if (!report || !Array.isArray(report.history) || report.history.length < 2 || !Number.isInteger(report.selectedEpoch) ||
+  if (!report || !Array.isArray(report.history) || report.history.length < 2 || report.history.length > 128 || !Number.isInteger(report.selectedEpoch) ||
       !Number.isInteger(report.shuffleSeed) || report.shuffleSeed < 0 || report.shuffleSeed > 4294967295 ||
       !Number.isFinite(report.learningRate) || report.learningRate <= 0 ||
       !['trainSentences','validationSentences','trainTokens','validationTokens','batchSize'].every((key) => Number.isInteger(report[key]) && report[key] > 0)) {
@@ -62,7 +62,8 @@ export function validateReport(report) {
 }
 
 export function loadCheckpoint(payload) {
-  if (payload?.schemaVersion !== CHECKPOINT_VERSION || payload.architecture !== ARCHITECTURE_ID || payload.initializationSeed !== BACKBONE_SEED) {
+  if (payload?.schemaVersion !== CHECKPOINT_VERSION || payload.architecture !== ARCHITECTURE_ID ||
+      !Number.isInteger(payload.initializationSeed) || payload.initializationSeed < 0 || payload.initializationSeed > 4294967295) {
     throw new TypeError('Unsupported AttnVista checkpoint');
   }
   const chars = payload.chars;

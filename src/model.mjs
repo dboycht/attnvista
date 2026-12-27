@@ -90,10 +90,10 @@ export function positionalVector(position) {
   });
 }
 
-export function createModel(chars, readout) {
+export function createModel(chars, readout, initializationSeed = BACKBONE_SEED) {
   const tokens = tokenizer(chars);
   const {width, hidden, layers, experts} = CONFIG;
-  const next = random(BACKBONE_SEED);
+  const next = random(initializationSeed);
   const matrix = (rows, cols, gain) => Array.from({length: rows}, () =>
     Array.from({length: cols}, () => (2 * next() - 1) * gain / Math.sqrt(cols)));
   const expert = () => ({up: matrix(hidden, width, 1.6), down: matrix(width, hidden, 1.1)});

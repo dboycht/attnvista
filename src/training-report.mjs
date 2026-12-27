@@ -17,7 +17,7 @@ export function trainingMarkup(report, parameterCount, epoch = report?.selectedE
     <details class="train-notes"><summary>查看训练设置</summary><p>训练 / 验证词元 ${report.trainTokens} / ${report.validationTokens}。批量 ${report.batchSize} 句，Adam 学习率 ${report.learningRate}，数据种子 ${report.shuffleSeed}。初始训练 / 验证损失 ${fixed(first.train)} / ${fixed(first.validation)}。</p><p>训练使用 RoPE 和 Dense FFN。Embedding、注意力投影、Dense FFN、LayerNorm 仿射参数与输出层参与更新。可选 MoE 专家与路由使用固定种子权重。</p></details></div>`;
 }
 
-export function paintTraining(canvas, detail, report, epoch) {
+export function paintTraining(canvas, detail, report, epoch, selectedLabel = '已保存') {
   const ctx = canvas.getContext('2d');
   const width = canvas.width;
   const height = canvas.height;
@@ -25,7 +25,7 @@ export function paintTraining(canvas, detail, report, epoch) {
   const points = report.history;
   const maxY = Math.ceil(Math.max(...points.flatMap((point) => [point.train,point.validation])));
   const minY = Math.floor(Math.min(...points.flatMap((point) => [point.train,point.validation])));
-  const x = (i) => bounds.left+i*(bounds.right-bounds.left)/(points.length-1);
+  const x = (i) => bounds.left+i*(bounds.right-bounds.left)/Math.max(1,points.length-1);
   const y = (loss) => bounds.bottom-(loss-minY)*(bounds.bottom-bounds.top)/Math.max(1,maxY-minY);
   ctx.clearRect(0,0,width,height);
   ctx.font = '16px monospace';
@@ -46,11 +46,13 @@ export function paintTraining(canvas, detail, report, epoch) {
   for (const tick of new Set([0,...[1,2,3,4].map((i) => Math.round(i*(points.length-1)/4))])) {
     ctx.fillText(String(tick),x(tick),height-14);
   }
-  ctx.lineWidth = 2;
-  ctx.setLineDash([5,4]);
-  ctx.strokeStyle = colors.selected;
-  ctx.beginPath(); ctx.moveTo(x(report.selectedEpoch),bounds.top); ctx.lineTo(x(report.selectedEpoch),bounds.bottom); ctx.stroke();
-  ctx.setLineDash([]);
+  if (Number.isInteger(report.selectedEpoch)) {
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5,4]);
+    ctx.strokeStyle = colors.selected;
+    ctx.beginPath(); ctx.moveTo(x(report.selectedEpoch),bounds.top); ctx.lineTo(x(report.selectedEpoch),bounds.bottom); ctx.stroke();
+    ctx.setLineDash([]);
+  }
   for (const key of ['train','validation']) {
     ctx.beginPath();
     ctx.strokeStyle = colors[key];
@@ -61,7 +63,7 @@ export function paintTraining(canvas, detail, report, epoch) {
     ctx.fillStyle = colors[key]; ctx.fill();
   }
   const point = points[epoch];
-  detail.innerHTML = `<strong>第 ${epoch} 轮${epoch === report.selectedEpoch ? ' · 已保存' : ''}</strong><span>训练 <b>${fixed(point.train)}</b></span><span>验证 <b>${fixed(point.validation)}</b></span>`;
+  detail.innerHTML = `<strong>第 ${epoch} 轮${epoch === report.selectedEpoch ? ` · ${selectedLabel}` : ''}</strong><span>训练 <b>${fixed(point.train)}</b></span><span>验证 <b>${fixed(point.validation)}</b></span>`;
   canvas.dataset.epoch = String(epoch);
   canvas.dataset.firstX = String(bounds.left/width);
   canvas.dataset.lastX = String(bounds.right/width);

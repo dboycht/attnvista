@@ -127,11 +127,6 @@ export function gradientsFor(model, example, gradient = zeroTree(denseParameters
   return {gradient,loss};
 }
 
-export function measure(model, examples) {
-  const points = examples.reduce((total,example) => total + example.input.length,0);
-  return examples.reduce((sum,example) => sum + forwardTraining(model,example).loss,0)/points;
-}
-
 export function shuffled(values, next) {
   const order = [...values];
   for (let i = order.length-1; i > 0; i--) {
@@ -141,7 +136,7 @@ export function shuffled(values, next) {
   return order;
 }
 
-export function trainDense(model, train, validation, {epochs,batchSize,learningRate,shuffleSeed,onEpoch = () => {}}) {
+export function* denseTrainingSteps(model, train, validation, {epochs,batchSize,learningRate,shuffleSeed,keepEpochs = false}) {
   const parameters = denseParameters(model);
   const weights = tensorRows(parameters);
   const first = weights.map((row) => zeros(row.length));
@@ -149,17 +144,20 @@ export function trainDense(model, train, validation, {epochs,batchSize,learningR
   const next = random(shuffleSeed);
   let updateCount = 0;
   const history = [];
-  const record = (epoch) => {
-    const point = {epoch,train:measure(model,train),validation:measure(model,validation)};
-    if (![point.train,point.validation].every(Number.isFinite)) throw new Error('Non-finite loss');
-    history.push(point);
-    onEpoch(point);
-    return point;
-  };
-  let best = record(0);
-  let checkpoint = structuredClone(parameters);
-  for (let epoch = 1; epoch <= epochs; epoch++) {
-    const order = shuffled(train,next);
+  let best;
+  let checkpoint;
+  function* evaluate(examples, phase, epoch) {
+    let loss = 0;
+    let count = 0;
+    for (const [i,example] of examples.entries()) {
+      loss += forwardTraining(model,example).loss;
+      count += example.input.length;
+      yield {type:'progress',phase,epoch,completed:i+1,total:examples.length};
+    }
+    return loss/count;
+  }
+  for (let epoch = 0; epoch <= epochs; epoch++) {
+    const order = epoch ? shuffled(train,next) : [];
     for (let offset = 0; offset < order.length; offset += batchSize) {
       const batch = order.slice(offset,offset+batchSize);
       const gradient = zeroTree(parameters);
@@ -180,12 +178,29 @@ export function trainDense(model, train, validation, {epochs,batchSize,learningR
           row[j] -= learningRate * (first[i][j]/correction1)/(Math.sqrt(second[i][j]/correction2)+1e-8);
         }
       }
+      yield {type:'progress',phase:'update',epoch,completed:Math.min(offset+batchSize,order.length),total:order.length};
     }
-    const point = record(epoch);
-    if (point.validation < best.validation) {
+    const trainLoss = yield* evaluate(train,'train',epoch);
+    const validationLoss = yield* evaluate(validation,'validation',epoch);
+    const point = {epoch,train:trainLoss,validation:validationLoss};
+    if (![point.train,point.validation].every(Number.isFinite)) throw new Error('Non-finite loss');
+    history.push(point);
+    const improved = !best || point.validation < best.validation;
+    const snapshot = improved || (keepEpochs && epoch > 0) ? structuredClone(parameters) : undefined;
+    if (improved) {
       best = point;
-      checkpoint = structuredClone(parameters);
+      checkpoint = snapshot;
     }
+    yield {type:'epoch',point,parameters:keepEpochs && epoch > 0 ? snapshot : undefined};
   }
   return {parameters:checkpoint,history,selectedEpoch:best.epoch};
+}
+
+export function trainDense(model, train, validation, {onEpoch = () => {},...options}) {
+  const steps = denseTrainingSteps(model,train,validation,options);
+  for (;;) {
+    const update = steps.next();
+    if (update.done) return update.value;
+    if (update.value.type === 'epoch') onEpoch(update.value.point);
+  }
 }

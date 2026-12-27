@@ -2,6 +2,7 @@ import {BACKBONE_SEED, BOS, EOS, CONFIG, createModel, forward, generate, seriali
 import {createComparison} from './compare.mjs';
 import {ARCHITECTURE_ID, CHECKPOINT_VERSION, loadCheckpoint, parameterCount, denseParameters} from './checkpoint.mjs';
 import {paintTraining, trainingMarkup} from './training-report.mjs';
+import {createTrainingLab, downloadJSON} from './training-lab.mjs';
 
 const $ = (id) => document.getElementById(id);
 const ui = {visual: $('visual'), lesson: $('lesson'), generation: $('generation'), prompt: $('prompt')};
@@ -22,8 +23,9 @@ const stages = {
 };
 stages.compare = ['⇄', 'A/B 对比', '', '', '', '', ''];
 stages.training = ['↗', '训练记录', '', 'Loss 曲线能看出什么？', '训练集衡量模型对已见句子的拟合。验证集用来观察对留出句子的预测，并确定保存哪一轮的权重。', 'loss = −mean(log p[target])', '训练集和验证集在编码前按整句拆分。选择验证损失最低的轮次可以缓解过拟合。验证集已用于选轮，因此没有独立测试集指标。'];
+stages.lab = ['✦', '训练实验室', '', '', '', '', ''];
 const flow = ['tokens', 'embedding', 'attention', 'ffn', 'logits', 'sampling'];
-const advanced = ['cache', 'moe', 'position', 'compare', 'training'];
+const advanced = ['cache', 'moe', 'position', 'compare', 'training', 'lab'];
 let model;
 let trainingMetadata;
 let modelType = 'readout';
@@ -46,6 +48,8 @@ let detailed = false;
 let cacheDelta;
 let ablationComparison;
 const comparison = createComparison();
+const trainingLab = createTrainingLab(useCustomCheckpoint);
+const usesDenseWeights = () => modelType !== 'readout';
 
 function nav(items) {
   return items.map((id, i) => {
@@ -268,8 +272,8 @@ function showPosition() {
 }
 
 function showTraining() {
-  return trainingMarkup(modelType === 'dense' ? trainingMetadata : null,
-    modelType === 'dense' ? model.trainedParameters : 0, selectedEpoch);
+  return trainingMarkup(usesDenseWeights() ? trainingMetadata : null,
+    usesDenseWeights() ? model.trainedParameters : 0, selectedEpoch);
 }
 
 function drawPlane(id, title, before, after) {
@@ -310,9 +314,14 @@ function render({keepFocus = false} = {}) {
     if (button.dataset.stage === stage) button.setAttribute('aria-current','step');
     else button.removeAttribute('aria-current');
   });
-  ui.visual.closest('.workspace').classList.toggle('compare-open', stage === 'compare');
+  ui.visual.closest('.workspace').classList.toggle('full-workspace', ['compare','lab'].includes(stage));
   if (stage === 'compare') {
     comparison.show(ui.visual, model, current.trace.ids, settings);
+    updateTransport();
+    return;
+  }
+  if (stage === 'lab') {
+    trainingLab.show(ui.visual);
     updateTransport();
     return;
   }
@@ -326,7 +335,7 @@ function render({keepFocus = false} = {}) {
     drawPlane('q-plane','Q',row().q[head],row().queries[head]);
     drawPlane('k-plane','K',row().k[head],row().keys[head]);
   }
-  if (stage === 'training' && modelType === 'dense') drawTraining(selectedEpoch);
+  if (stage === 'training' && usesDenseWeights()) drawTraining(selectedEpoch);
   const detailOpen = ui.lesson.querySelector('details')?.open;
   if (ui.lesson.dataset.stage !== stage) {
     ui.lesson.innerHTML = `<div class="lesson-title"><span class="lesson-icon" aria-hidden="true">${icon}</span><h2>${lessonTitle}</h2></div><p>${explanation}</p><div class="equation">${formula}</div><details ${detailOpen ? 'open' : ''}><summary>深入查看</summary><p>${further}</p></details>`;
@@ -499,8 +508,8 @@ $('export-experiment').addEventListener('click', () => {
   const record = {
     model: {
       name:'AttnVista Tiny', variant:modelType, configuration:CONFIG, parameterCount:model.size, vocabularySize:model.tokens.size,
-      weights:modelType === 'dense' ?
-        {backbone:'end-to-end trained dense path', initializationSeed:BACKBONE_SEED, checkpointVersion:CHECKPOINT_VERSION, architecture:ARCHITECTURE_ID,
+      weights:usesDenseWeights() ?
+        {backbone:'end-to-end trained dense path', initializationSeed:modelLibrary.get(modelType).initializationSeed, checkpointVersion:CHECKPOINT_VERSION, architecture:ARCHITECTURE_ID,
           trainedParameters:model.trainedParameters, training:trainingMetadata} :
         {backbone:'seeded initialization', backboneSeed:BACKBONE_SEED, readout:'trained output projection and bias', training:trainingMetadata}
     },
@@ -511,16 +520,12 @@ $('export-experiment').addEventListener('click', () => {
     timeline:{step:frameIndex+1, totalSteps:frames.length, playbackMode:$('play-mode').value, stage},
     settings,
     selection:{layer,head,query:qIndex(),key:kIndex(),matrixMode,logitMode,expertFocus,
-      ...(stage === 'training' && modelType === 'dense' ? {epoch:selectedEpoch} : {})},
+      ...(stage === 'training' && usesDenseWeights() ? {epoch:selectedEpoch} : {})},
     current,
     ...(stage === 'compare' ? {comparison:comparison.snapshot()} : {})
   };
-  const url = URL.createObjectURL(new Blob([serializeExperiment(record)],{type:'application/json'}));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `attnvista-${stage}-step-${frameIndex+1}.json`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url),30000);
+  const prefix = modelType === 'custom' ? 'attnvista-custom' : 'attnvista';
+  downloadJSON(serializeExperiment(record),`${prefix}-${stage}-step-${frameIndex+1}.json`);
   $('export-status').textContent = '已交由浏览器保存实验记录。';
 });
 
@@ -531,8 +536,8 @@ async function fetchJSON(path) {
 }
 
 function showModelInfo() {
-  const dense = modelType === 'dense';
-  $('model-name').textContent = dense ? 'Tiny · 端到端训练' : 'Tiny · 输出层训练';
+  const dense = usesDenseWeights();
+  $('model-name').textContent = modelType === 'custom' ? 'Tiny · 本机自训' : dense ? 'Tiny · 端到端训练' : 'Tiny · 输出层训练';
   $('model-size').textContent = `${model.size.toLocaleString('en-US')} 个权重 · ${model.tokens.size} 个词元`;
   $('model-description').textContent = dense ?
     'Dense 路径从 Embedding 到 Logits 均参与训练。MoE 专家和路由器仍由固定种子初始化。' :
@@ -540,6 +545,40 @@ function showModelInfo() {
   $('train-stats').textContent = dense ?
     `${model.trainedParameters.toLocaleString('en-US')} 个参数参与训练 · 保存第 ${trainingMetadata.selectedEpoch} 轮` :
     `${trainingMetadata.sentences} 条短句 · 训练损失 ${trainingMetadata.initialLoss.toFixed(2)} → ${trainingMetadata.finalLoss.toFixed(2)}`;
+}
+
+function activateModel(type, entry) {
+  if (entry.model.tokens.encode(activePrompt).length > CONFIG.context - 2) {
+    throw new RangeError('当前提示在目标模型的词表下超过 46 个词元。请缩短并运行提示后再切换。');
+  }
+  ({model,report:trainingMetadata} = entry);
+  modelType = type;
+  selectedEpoch = trainingMetadata.selectedEpoch;
+  $('model-select').value = modelType;
+  showModelInfo();
+  validatePrompt();
+  run({prompt:activePrompt});
+}
+
+function prepareCheckpoint(payload) {
+  const {model:next,report} = loadCheckpoint(payload);
+  next.trainedParameters = parameterCount(denseParameters(next));
+  return {model:next,report,initializationSeed:payload.initializationSeed};
+}
+
+function useCustomCheckpoint(payload) {
+  if ($('model-select').disabled) throw new Error('请等当前权重加载完成后重试。');
+  const entry = prepareCheckpoint(payload);
+  if (entry.model.tokens.encode(activePrompt).length > CONFIG.context - 2) {
+    throw new RangeError('当前提示在自训词表下太长。请缩短并运行提示后重试。');
+  }
+  if (!modelLibrary.has('custom')) $('model-select').add(new Option('Tiny · 本机自训','custom'));
+  modelLibrary.set('custom',entry);
+  $('model-status').hidden = true;
+  stage = 'attention';
+  activateModel('custom',entry);
+  ui.visual.tabIndex = -1;
+  ui.visual.focus();
 }
 
 async function changeModel(nextType) {
@@ -552,25 +591,14 @@ async function changeModel(nextType) {
   status.textContent = '正在载入模型权重…';
   try {
     if (!modelLibrary.has(nextType)) {
-      const {model:next,report} = loadCheckpoint(await fetchJSON('./dense-checkpoint.json'));
-      next.trainedParameters = parameterCount(denseParameters(next));
-      modelLibrary.set(nextType,{model:next,report});
+      const payload = await fetchJSON('./dense-checkpoint.json');
+      modelLibrary.set(nextType,prepareCheckpoint(payload));
     }
-    const entry = modelLibrary.get(nextType);
-    if (entry.model.tokens.encode(activePrompt).length > CONFIG.context - 2) {
-      status.textContent = '当前提示在目标模型的词表下超过 46 个词元。请缩短并运行提示后再切换。';
-      return;
-    }
-    ({model,report:trainingMetadata} = entry);
-    modelType = nextType;
-    selectedEpoch = trainingMetadata.selectedEpoch;
-    showModelInfo();
-    validatePrompt();
-    run({prompt:activePrompt});
+    activateModel(nextType,modelLibrary.get(nextType));
     status.hidden = true;
   } catch (error) {
-    status.textContent = '权重加载失败。请确认本地服务已更新后重试。';
-    console.error(error);
+    status.textContent = error instanceof RangeError ? error.message : '权重加载失败。请确认本地服务已更新后重试。';
+    if (!(error instanceof RangeError)) console.error(error);
   } finally {
     picker.value = modelType;
     picker.disabled = false;

@@ -71,8 +71,15 @@ try {
   };
   const byStage = (stage) => `[data-stage="${stage}"]`;
   const text = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? ''`);
-  async function download(filename) {
-    await click('#export-experiment');
+  async function until(expression, message) {
+    for (let attempts=0; attempts<120; attempts++) {
+      if (await evaluate(expression)) return;
+      await delay(50);
+    }
+    throw new Error(message);
+  }
+  async function download(filename, selector = '#export-experiment') {
+    await click(selector);
     for (let attempts=0; attempts<50; attempts++) {
       try {
         return JSON.parse(await readFile(new URL(filename,downloads),'utf8'));
@@ -263,8 +270,68 @@ try {
     await delay(100);
   }
   assert.equal(await evaluate('document.querySelector("#model-select").value'),'readout');
+  await click(byStage('lab'));
+  await change('#lab-corpus','Too short','input');
+  await click('#lab-start');
+  await until('document.querySelector("#lab-state").dataset.state === "failed"','short corpus was accepted');
+  assert.match(await text('#lab-error'),/8/);
+  await click('[data-train="demo"]');
+  await change('#lab-form [name="epochs"]','24','input');
+  await change('#lab-form [name="seed"]','98','input');
+  await click('#lab-start');
+  await until('document.querySelector("#lab-state").dataset.state === "running"','worker did not start');
+  await click('#lab-pause');
+  await until('document.querySelector("#lab-state").dataset.state === "paused"','worker did not pause');
+  const paused = await text('#lab-progress-text');
+  await delay(240);
+  assert.equal(await text('#lab-progress-text'),paused);
+  await click('#lab-pause');
+  await until('!document.querySelector("#lab-use").disabled','worker did not resume and finish a round');
+  await click('#lab-stop');
+  await until('document.querySelector("#lab-state").dataset.state === "stopped"','worker did not confirm cancellation');
+  const stopped = await text('#lab-progress-text');
+  await delay(190);
+  assert.equal(await text('#lab-progress-text'),stopped);
+  await change('#lab-checkpoint','1');
+  await click('#lab-use');
+  await until('document.querySelector("#model-select").value === "custom"','worker checkpoint did not reach inference');
+  const customized = await download('attnvista-custom-attention-step-1.json');
+  assert.equal(customized.model.variant,'custom');
+  assert.equal(customized.model.weights.initializationSeed,98);
+  assert.equal(customized.model.weights.training.selectedEpoch,1);
+  assert.notDeepEqual(customized.current.trace.logits,attentionExport.current.trace.logits);
+  await click(byStage('cache'));
+  await click('#next');
+  assert.match(await text('.checks'),/0\.00e\+0/);
+  await click(byStage('compare'));
+  await click('[data-pair="copy"]');
+  assert.equal(await evaluate('document.querySelectorAll(".compare-metrics strong")[3].textContent'),'0.000');
+  await change('#model-select','readout');
+  assert.equal(await evaluate('document.querySelector("#model-select").value'),'readout');
+  await click(byStage('lab'));
+  await change('#lab-form [name="epochs"]','5','input');
+  await click('#lab-start');
+  await until('document.querySelector("#lab-state").dataset.state === "completed"','worker did not finish five rounds');
+  await change('#lab-checkpoint','5');
+  const checkpointFilename = 'attnvista-checkpoint-epoch-5.json';
+  const checkpoint = await download(checkpointFilename,'#lab-save');
+  assert.equal(checkpoint.initializationSeed,98);
+  assert.equal(checkpoint.report.selectedEpoch,5);
+  assert.ok(checkpoint.report.history[5].train < checkpoint.report.history[0].train);
+  assert.equal(Object.hasOwn(checkpoint,'corpus'),false);
+  const {root: documentRoot} = await command('DOM.getDocument');
+  const {nodeId} = await command('DOM.querySelector',{nodeId:documentRoot.nodeId,selector:'#lab-import'});
+  await command('DOM.setFileInputFiles',{nodeId,files:[fileURLToPath(new URL(checkpointFilename,downloads))]});
+  await until('document.querySelector("#model-select").value === "custom"','downloaded checkpoint could not be imported');
+  await click(byStage('lab'));
+  await evaluate('window.scrollTo(0,0)');
+  await snap('training-lab-1440x960.png');
+  await viewport(390,844,true);
+  await evaluate('document.querySelector("#lab-chart").scrollIntoView({block:"center"})');
+  assert.equal(await evaluate('document.documentElement.scrollWidth'),390);
+  await snap('training-lab-390x844.png');
   assert.deepEqual(errors,[]);
-  console.log('Chromium browser checks passed; ten viewport screenshots saved.');
+  console.log('Chromium browser checks passed; twelve viewport screenshots saved.');
 } finally {
   await cdp('Browser.close').catch(() => browser.kill());
 }

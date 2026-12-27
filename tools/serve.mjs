@@ -9,6 +9,10 @@ const assets = new Map([
   ['/src/compare.mjs', ['src/compare.mjs', 'text/javascript; charset=utf-8']],
   ['/src/checkpoint.mjs', ['src/checkpoint.mjs', 'text/javascript; charset=utf-8']],
   ['/src/training-report.mjs', ['src/training-report.mjs', 'text/javascript; charset=utf-8']],
+  ['/src/training-lab.mjs', ['src/training-lab.mjs', 'text/javascript; charset=utf-8']],
+  ['/src/training-job.mjs', ['src/training-job.mjs', 'text/javascript; charset=utf-8']],
+  ['/src/training-worker.mjs', ['src/training-worker.mjs', 'text/javascript; charset=utf-8']],
+  ['/tools/dense-training.mjs', ['tools/dense-training.mjs', 'text/javascript; charset=utf-8']],
   ['/src/model.mjs', ['src/model.mjs', 'text/javascript; charset=utf-8']],
   ['/src/readout.json', ['src/readout.json', 'application/json; charset=utf-8']],
   ['/src/dense-checkpoint.json', ['src/dense-checkpoint.json', 'application/json; charset=utf-8']]
@@ -17,7 +21,7 @@ const root = new URL('../', import.meta.url);
 const headers = {
   'cache-control': 'no-store',
   'x-content-type-options': 'nosniff',
-  'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+  'content-security-policy': "default-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 };
 const server = createServer(async (request, response) => {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
