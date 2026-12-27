@@ -1,4 +1,5 @@
 import {BOS, EOS, CONFIG, createModel, forward, generate, softmax} from './model.mjs';
+import {createComparison} from './compare.mjs';
 
 const $ = (id) => document.getElementById(id);
 const ui = {visual: $('visual'), lesson: $('lesson'), generation: $('generation'), prompt: $('prompt')};
@@ -17,8 +18,9 @@ const stages = {
   moe: ['⋈', 'MoE 路由', '', '这个词元经过哪些专家？', '路由器给每个专家打分，选出最高的两个。两者的 Logit 重新 Softmax 后，用归一化权重合成输出。', 'y = Σ softmax(g[top 2])ᵢ · expertᵢ(x)', '专家是独立的 FFN。可选稀疏路径使用固定种子权重，输出层以 Dense 路径训练。'],
   position: ['∠', '位置编码', '', '模型怎么区分词元位置？', 'RoPE 用位置决定旋转角，把每头 Q 和 K 的相邻维度成对旋转。绝对位置编码则在 Embedding 阶段加上正弦和余弦向量。', 'θᵢ = pos / 10000^(2i / dₕ)', '同一维度对的旋转保留向量长度。关闭位置编码后，模型仍然保留因果屏蔽。']
 };
+stages.compare = ['⇄', 'A/B 对比', '', '', '', '', ''];
 const flow = ['tokens', 'embedding', 'attention', 'ffn', 'logits', 'sampling'];
-const advanced = ['cache', 'moe', 'position'];
+const advanced = ['cache', 'moe', 'position', 'compare'];
 let model;
 let frames = [];
 let settings;
@@ -36,6 +38,7 @@ let expertFocus = 0;
 let detailed = false;
 let cacheDelta;
 let ablationComparison;
+const comparison = createComparison();
 
 function nav(items) {
   return items.map((id, i) => {
@@ -295,6 +298,12 @@ function render({keepFocus = false} = {}) {
     if (button.dataset.stage === stage) button.setAttribute('aria-current','step');
     else button.removeAttribute('aria-current');
   });
+  ui.visual.closest('.workspace').classList.toggle('compare-open', stage === 'compare');
+  if (stage === 'compare') {
+    comparison.show(ui.visual, model, current.trace.ids, settings);
+    updateTransport();
+    return;
+  }
   const index = flow.indexOf(stage);
   ui.visual.innerHTML = `<div class="visual-heading"><h2><span class="stage-tag">${index >= 0 ? `0${index+1} / 06` : '实验'}</span>${title}${subtitle ? ` · ${subtitle}` : ''}</h2>${['attention','ffn','cache','moe','position'].includes(stage) ? layerControls() : ''}</div><div class="visual-body stage-in">${views[stage]()}</div>`;
   ui.visual.setAttribute('aria-busy','false');

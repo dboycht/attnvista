@@ -223,6 +223,30 @@ export function sample(ranked, draw) {
   return available.at(-1);
 }
 
+export function compareConfigurations(model, ids, configA, configB, seed) {
+  const draw = random(seed)();
+  const evaluate = (options) => {
+    const trace = forward(model, ids, options);
+    const ranked = distribution(trace.logits, options);
+    return {trace, ranked, choice:sample(ranked, draw)};
+  };
+  const a = evaluate(configA);
+  const b = evaluate(configB);
+  const index = (ranked) => new Map(ranked.map(({id, probability}) => [id, probability]));
+  const probabilitiesA = index(a.ranked);
+  const probabilitiesB = index(b.ranked);
+  const rows = a.trace.logits.map((logitA, id) => {
+    const logitB = b.trace.logits[id];
+    const probabilityA = probabilitiesA.get(id) ?? 0;
+    const probabilityB = probabilitiesB.get(id) ?? 0;
+    return {id, logitA, logitB, probabilityA, probabilityB,
+      logitDelta:logitB-logitA, probabilityDelta:probabilityB-probabilityA};
+  });
+  const maxLogitDelta = Math.max(...rows.map(({logitDelta}) => Math.abs(logitDelta)));
+  const totalVariation = rows.reduce((sum, {probabilityDelta}) => sum + Math.abs(probabilityDelta), 0) / 2;
+  return {a, b, draw, rows, maxLogitDelta, totalVariation};
+}
+
 export function generate(model, prompt, settings = {}) {
   const encoded = model.tokens.encode(prompt);
   const maxNew = settings.maxNew ?? 8;

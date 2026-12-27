@@ -6,6 +6,7 @@ const assets = new Map([
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/src/style.css', ['src/style.css', 'text/css; charset=utf-8']],
   ['/src/app.mjs', ['src/app.mjs', 'text/javascript; charset=utf-8']],
+  ['/src/compare.mjs', ['src/compare.mjs', 'text/javascript; charset=utf-8']],
   ['/src/model.mjs', ['src/model.mjs', 'text/javascript; charset=utf-8']],
   ['/src/readout.json', ['src/readout.json', 'application/json; charset=utf-8']]
 ]);
