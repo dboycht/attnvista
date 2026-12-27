@@ -1,12 +1,19 @@
-import {JOB_DEFAULTS, JOB_LIMITS, TOKENIZER_DEFAULTS} from './training-job.mjs';
+import {FFN_DEFAULTS, JOB_DEFAULTS, JOB_LIMITS, TOKENIZER_DEFAULTS} from './training-job.mjs';
 import {BPE_LIMITS, MERGE_START} from './bpe.mjs';
 import {paintTraining} from './training-report.mjs';
+import {routingLegend, routingPanel} from './routing-view.mjs';
 
 const DEMO = [
   'The sky is blue.','The sky is clear.','The sun is warm.','The sea is blue.',
   'The moon shines at night.','The river flows to the sea.','The cat sleeps by the window.','The bird sings in the tree.',
   '天空是蓝色的。','天空中有白云。','太阳从东方升起。','河水流向大海。',
   '小猫喜欢喝牛奶。','小鸟在树上唱歌。','小狗喜欢跑。','月亮在夜晚发光。'
+].join('\n');
+const SCIENCE = [
+  'The class measures light.','The class measures heat.','The class records data.','The lab has a prism.',
+  'A prism bends light.','A lamp gives off light.','A plant needs light.','A seed needs water.',
+  'The class plants a seed.','The library has a map.','The club maps stars.','The club builds a model.',
+  '教室里有一盆植物。','学生记录光照。','学生测量水温。','棱镜改变光的方向。','校园里有图书馆。','科学社观测星星。'
 ].join('\n');
 
 const phaseLabels = {update:'反向传播与参数更新',train:'评估训练损失',validation:'评估验证损失'};
@@ -32,7 +39,7 @@ function layout() {
   return `<div class="visual-heading"><h2><span class="stage-tag">实验</span>训练实验室</h2><span class="local"><b></b>Worker · 本机 CPU</span></div>
   <div class="visual-body lab-grid" data-lab>
     <form class="lab-form" id="lab-form">
-      <div class="section-line"><h3>自定义语料</h3><button type="button" data-train="demo">填入教学样例</button></div>
+      <div class="section-line"><h3>自定义语料</h3><div class="controls"><button type="button" data-train="demo">教学样例</button><button type="button" data-train="science">校园科学样例</button></div></div>
       <label class="sr-only" for="lab-corpus">自定义语料，每行一句</label>
       <textarea id="lab-corpus" maxlength="${JOB_LIMITS.characters}" rows="8" placeholder="每行输入一句话" spellcheck="false" required></textarea>
       <p class="caption" id="lab-corpus-count"></p>
@@ -40,6 +47,9 @@ function layout() {
       <div class="lab-settings"><label>分词方式<select name="tokenizerKind"><option value="characters">字符回退</option><option value="byte-bpe">Byte-level BPE</option></select></label>
       <div id="lab-bpe-options" class="lab-settings" hidden>${numberField('bpeMerges','BPE 合并轮数',0,BPE_LIMITS.merges)}${numberField('bpeBudget','BPE 词表预算',MERGE_START,MERGE_START+BPE_LIMITS.merges)}${numberField('bpeMinFrequency','BPE 最小频次',1,BPE_LIMITS.minFrequency)}</div></div>
       <p id="lab-bpe-note" class="caption" hidden>BPE 合并表仅用训练集拟合。验证文本使用同一合并表编码。</p>
+      <div class="lab-settings"><label>前馈架构<select name="mode"><option value="dense">Dense FFN</option><option value="moe">Top-2 MoE</option></select></label>
+      <div id="lab-aux-setting" hidden>${numberField('auxWeight','负载均衡系数 λ',0,0.5,0.01)}</div></div>
+      <p id="lab-moe-note" class="caption" hidden>每层有三个专家，每个词元只执行两个。训练目标为交叉熵 + λ × 负载均衡项，保存轮次以验证交叉熵为准。</p>
       <div class="lab-buttons"><button class="primary" id="lab-start" type="submit">▶ 开始训练</button><button type="button" data-train="pause" id="lab-pause">暂停</button><button type="button" data-train="stop" id="lab-stop">停止</button></div>
       <details id="lab-split" hidden><summary>查看本次训练 / 验证划分</summary><div class="lab-split"><div><h3>训练</h3><pre id="lab-train-lines"></pre></div><div><h3>验证</h3><pre id="lab-validation-lines"></pre></div></div></details>
     </form>
@@ -56,6 +66,9 @@ function layout() {
         <div id="lab-chart-empty" class="lab-chart-empty">完成首轮评估后显示曲线</div>
         <div class="inspector" id="lab-loss" hidden></div>
       </div>
+      <section id="lab-routing" class="lab-routing" hidden><div class="section-line"><h3>逐层专家分配</h3><label class="caption">数据集 <select id="lab-routing-split"><option value="validation">验证</option><option value="train">训练</option></select></label></div>
+      <p id="lab-routing-loss" class="caption"></p><div id="lab-routing-stats"></div><p class="caption">${routingLegend}</p>
+      <details><summary>辅助损失如何影响路由？</summary><p class="caption">每层计算 3 × Σ fᵢpᵢ，f 是 Top-2 分配槽位的份额，p 是全量路由概率的均值，然后对层取平均。Top-2 分配视作固定，梯度通过全量 Softmax，鼓励把部分概率转给使用率较低的专家。</p></details></section>
       <div class="lab-file"><label for="lab-import">载入本机权重文件</label><input id="lab-import" type="file" accept=".json,application/json"></div>
       <p class="caption">训练损失继续下降、验证损失回升时，模型可能在记忆语料。检查点只包含已完成的训练轮次。</p>
     </div>
@@ -67,11 +80,12 @@ export function createTrainingLab(onUse) {
   let worker;
   let state = 'idle';
   let corpus = DEMO;
-  let settings = {...JOB_DEFAULTS,...TOKENIZER_DEFAULTS};
+  let settings = {...JOB_DEFAULTS,...TOKENIZER_DEFAULTS,...FFN_DEFAULTS};
   let jobSettings = settings;
   let history = [];
   let report,scale,split,progress;
   let chosen = 'best';
+  let routingSplit = 'validation';
   let failure = '';
   let note = '';
   let requesting = false;
@@ -106,11 +120,15 @@ export function createTrainingLab(onUse) {
     const saved = best();
     find('lab-state').textContent = statusLabels[state];
     find('lab-state').dataset.state = state;
-    for (const input of find('lab-form').querySelectorAll('input,textarea,select,[data-train="demo"]')) input.disabled = busy;
+    for (const input of find('lab-form').querySelectorAll('input,textarea,select,[data-train="demo"],[data-train="science"]')) input.disabled = busy;
     const bpe = settings.tokenizerKind === 'byte-bpe';
     find('lab-bpe-options').hidden = !bpe;
     find('lab-bpe-note').hidden = !bpe;
     for (const field of find('lab-bpe-options').querySelectorAll('input')) field.disabled = busy || !bpe;
+    const moe = settings.mode === 'moe';
+    find('lab-aux-setting').hidden = !moe;
+    find('lab-moe-note').hidden = !moe;
+    find('lab-form').elements.auxWeight.disabled = busy || !moe;
     find('lab-start').disabled = busy;
     const toggle = find('lab-pause');
     toggle.disabled = !['running','paused'].includes(state);
@@ -133,6 +151,7 @@ export function createTrainingLab(onUse) {
     const metadata = report ? [
       [`${report.trainSentences} / ${report.validationSentences}`,'训练 / 验证句'],
       [scale.vocabulary,'词表'],[scale.trainedParameters.toLocaleString('en-US'),'训练参数'],
+      ...(report.mode === 'moe' ? [[scale.activeParameters.toLocaleString('en-US'),'单词元激活参数']] : []),
       [current ? fixed(current.train) : '—','训练损失'],[current ? fixed(current.validation) : '—','验证损失']
     ] : [];
     find('lab-metrics').innerHTML = metadata.map(([value,label]) => `<div class="metric"><strong>${value}</strong><span>${label}</span></div>`).join('');
@@ -155,6 +174,14 @@ export function createTrainingLab(onUse) {
     find('lab-loss').hidden = !current;
     if (current) paintTraining(find('lab-chart'),find('lab-loss'),{history,selectedEpoch:saved?.epoch},
       chosen === 'best' ? current.epoch : Number(chosen),'验证最优');
+    const point = chosen === 'best' ? current : history[Number(chosen)];
+    const routing = point?.[`${routingSplit}Routing`];
+    find('lab-routing').hidden = !routing;
+    if (routing) {
+      find('lab-routing-split').value = routingSplit;
+      find('lab-routing-loss').textContent = `第 ${point.epoch} 轮 · 交叉熵 ${fixed(point[routingSplit])} · 辅助项 ${fixed(routing.aux)} · 加权辅助量 ${fixed(report.auxWeight*routing.aux)}`;
+      find('lab-routing-stats').innerHTML = routingPanel(routing,undefined,point.trainingAssignments);
+    }
   }
 
   function onMessage({data}) {
@@ -184,7 +211,7 @@ export function createTrainingLab(onUse) {
     if (locked.has(state)) return;
     settings = Object.fromEntries(Object.keys(settings).map((key) => {
       const control = event.target.elements[key];
-      return [key,key === 'tokenizerKind' ? control.value : control.valueAsNumber];
+      return [key,control.tagName === 'SELECT' ? control.value : control.valueAsNumber];
     }));
     jobSettings = {...settings};
     worker?.terminate();
@@ -219,8 +246,8 @@ export function createTrainingLab(onUse) {
   function click(event) {
     const action = event.target.closest('[data-train]')?.dataset.train;
     if (!action) return;
-    if (action === 'demo') {
-      corpus = DEMO;
+    if (action === 'demo' || action === 'science') {
+      corpus = action === 'science' ? SCIENCE : DEMO;
       refreshForm();
     } else if (action === 'pause' && ['running','paused'].includes(state)) {
       const resume = state === 'paused';
@@ -270,8 +297,13 @@ export function createTrainingLab(onUse) {
         }
       });
       root.addEventListener('change',(event) => {
-        if (event.target.name === 'tokenizerKind' && event.target.form?.id === 'lab-form') {
-          settings.tokenizerKind = event.target.value;
+        if (['mode','tokenizerKind'].includes(event.target.name) && event.target.form?.id === 'lab-form') {
+          settings[event.target.name] = event.target.value;
+          draw();
+          return;
+        }
+        if (event.target.id === 'lab-routing-split') {
+          routingSplit = event.target.value;
           draw();
           return;
         }

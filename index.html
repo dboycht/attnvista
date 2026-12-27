@@ -55,7 +55,7 @@
           <label>注意力头消融<select id="ablation"><option value="">关闭</option></select></label>
           <label class="check"><input id="cache" type="checkbox" checked>启用 KV Cache</label>
         </div>
-        <p>Top-k 为 0 时保留全部候选。Greedy 直接取最高 Logit。输出层在 RoPE + Dense 配置下训练。</p>
+        <p>Top-k 为 0 时保留全部候选。Greedy 直接取最高 Logit。<span id="mode-status"></span></p>
       </section>
       <div class="workspace">
         <section id="visual" class="panel visual" aria-label="计算可视化" aria-busy="true"><p class="loading">正在载入教学权重…</p></section>

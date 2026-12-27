@@ -1,4 +1,5 @@
 import {BYTE_START, MERGE_START, createBpeTokenizer} from './bpe.mjs';
+import {ROUTED_EXPERTS} from './moe.mjs';
 
 export const CONFIG = Object.freeze({width: 24, heads: 3, layers: 2, hidden: 48, experts: 3, context: 48});
 export const BOS = 0;
@@ -125,8 +126,8 @@ function feedForward(block, input, mode) {
     return {pre, active, output: project(block.dense.down, active)};
   }
   const routerLogits = project(block.router, input);
-  const ranks = routerLogits.map((_, i) => i).sort((a, b) => routerLogits[b] - routerLogits[a]);
-  const selected = ranks.slice(0, 2);
+  const ranks = routerLogits.map((_, i) => i).sort((a, b) => routerLogits[b] - routerLogits[a] || a-b);
+  const selected = ranks.slice(0, ROUTED_EXPERTS);
   const mixture = softmax(selected.map((i) => routerLogits[i]));
   const runs = selected.map((expert, i) => {
     const pre = project(block.experts[expert].up, input);
@@ -139,7 +140,7 @@ function feedForward(block, input, mode) {
 
 export function createSession(model, options = {}) {
   const positionMode = options.position ?? 'rope';
-  const mode = options.mode ?? 'dense';
+  const mode = options.mode ?? model.trainedMode ?? 'dense';
   const {heads, width, context} = CONFIG;
   const headSize = width / heads;
   const embeddings = [];

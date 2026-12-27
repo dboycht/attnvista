@@ -16,6 +16,8 @@ const assets = new Map([
   ['/src/training-worker.mjs', ['src/training-worker.mjs', 'text/javascript; charset=utf-8']],
   ['/tools/dense-training.mjs', ['tools/dense-training.mjs', 'text/javascript; charset=utf-8']],
   ['/src/model.mjs', ['src/model.mjs', 'text/javascript; charset=utf-8']],
+  ['/src/moe.mjs', ['src/moe.mjs', 'text/javascript; charset=utf-8']],
+  ['/src/routing-view.mjs', ['src/routing-view.mjs', 'text/javascript; charset=utf-8']],
   ['/src/readout.json', ['src/readout.json', 'application/json; charset=utf-8']],
   ['/src/dense-checkpoint.json', ['src/dense-checkpoint.json', 'application/json; charset=utf-8']]
 ]);

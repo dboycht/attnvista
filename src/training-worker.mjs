@@ -1,4 +1,4 @@
-import {ARCHITECTURE_ID, CHECKPOINT_VERSION, BPE_CHECKPOINT_VERSION} from './checkpoint.mjs';
+import {ARCHITECTURE_ID, CHECKPOINT_VERSION, BPE_CHECKPOINT_VERSION, MOE_ARCHITECTURE_ID, MOE_CHECKPOINT_VERSION} from './checkpoint.mjs';
 import {prepareJob} from './training-job.mjs';
 import {denseTrainingSteps} from '../tools/dense-training.mjs';
 
@@ -52,7 +52,7 @@ self.addEventListener('message',({data}) => {
     if (action === 'start' && state === 'idle') {
       options = data.settings;
       job = prepareJob(data.text,options);
-      steps = denseTrainingSteps(job.model,job.train,job.validation,{...options,shuffleSeed:options.seed,keepEpochs:true});
+      steps = denseTrainingSteps(job.model,job.train,job.validation,{...options,auxWeight:job.report.auxWeight,shuffleSeed:options.seed,keepEpochs:true});
       self.postMessage({type:'ready',report:job.report,scale:job.scale,
         split:{train:job.trainSentences,validation:job.validationSentences}});
       changeState('running');
@@ -72,9 +72,11 @@ self.addEventListener('message',({data}) => {
       const {epoch,purpose} = data;
       const parameters = checkpoints.get(epoch);
       if (!parameters) throw new Error('这一轮没有可用的已训练权重。');
-      const vocabulary = job.tokenizer ? {tokenizer:job.tokenizer} : {chars:job.chars};
-      self.postMessage({type:'checkpoint',purpose,payload:{schemaVersion:job.tokenizer ? BPE_CHECKPOINT_VERSION : CHECKPOINT_VERSION,
-        architecture:ARCHITECTURE_ID,initializationSeed:options.seed,...vocabulary,parameters,report:{...job.report,history,selectedEpoch:epoch}}});
+      const moe = job.report.mode === 'moe';
+      const vocabulary = job.tokenizer ? {tokenizer:job.tokenizer} : moe ? {tokenizer:{kind:'characters',chars:job.chars}} : {chars:job.chars};
+      const schemaVersion = moe ? MOE_CHECKPOINT_VERSION : job.tokenizer ? BPE_CHECKPOINT_VERSION : CHECKPOINT_VERSION;
+      self.postMessage({type:'checkpoint',purpose,payload:{schemaVersion,
+        architecture:moe ? MOE_ARCHITECTURE_ID : ARCHITECTURE_ID,initializationSeed:options.seed,...vocabulary,parameters,report:{...job.report,history,selectedEpoch:epoch}}});
     }
   } catch (error) {
     if (action === 'start') changeState('failed');

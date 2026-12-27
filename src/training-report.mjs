@@ -8,13 +8,16 @@ export function trainingMarkup(report, parameterCount, epoch = report?.selectedE
   }
   const best = report.history[report.selectedEpoch];
   const first = report.history[0];
-  return `<div class="train-report"><div class="train-overview"><div><h3>Dense Transformer · 端到端训练</h3><p>同一推理引擎执行训练和浏览器前向计算。验证集按整句划分，并用于选择保存轮次。</p></div><span class="stage-tag">当前使用此权重</span></div>
+  const moe = report.mode === 'moe';
+  const name = moe ? 'Top-2 MoE Transformer' : 'Dense Transformer';
+  return `<div class="train-report"><div class="train-overview"><div><h3>${name} · 端到端训练</h3><p>同一推理引擎执行训练和浏览器前向计算。验证集按整句划分，并用于选择保存轮次。</p></div><span class="stage-tag">当前使用此权重</span></div>
     <div class="stats-grid">${metric(parameterCount.toLocaleString('en-US'),'参与训练的参数')}${metric(`${report.trainSentences} / ${report.validationSentences}`,'训练 / 验证句子')}${metric(best.epoch,'保存轮次')}${metric(fixed(best.validation),'保存轮次验证损失')}</div>
     <div class="train-chart"><div class="section-line"><h3>下一词元交叉熵 <span class="caption">nats / 词元</span></h3><div class="train-legend"><span>训练</span><span>验证</span><span>保存轮次</span></div></div>
     <canvas id="training-chart" width="960" height="360" role="img" aria-label="训练和验证交叉熵随轮次变化，使用下方轮次滑杆查看精确值"></canvas>
     <label class="train-scrub">轮次<input id="training-epoch" type="range" min="0" max="${report.history.length-1}" value="${epoch}"></label>
     <div id="training-epoch-detail" class="inspector"></div></div>
-    <details class="train-notes"><summary>查看训练设置</summary><p>训练 / 验证词元 ${report.trainTokens} / ${report.validationTokens}。批量 ${report.batchSize} 句，Adam 学习率 ${report.learningRate}，数据种子 ${report.shuffleSeed}。初始训练 / 验证损失 ${fixed(first.train)} / ${fixed(first.validation)}。</p><p>训练使用 RoPE 和 Dense FFN。Embedding、注意力投影、Dense FFN、LayerNorm 仿射参数与输出层参与更新。可选 MoE 专家与路由使用固定种子权重。</p></details></div>`;
+    ${moe ? '<section class="lab-routing"><div class="section-line"><h3>验证集专家分配</h3><span class="caption" id="training-route-aux"></span></div><div id="training-route-detail"></div></section>' : ''}
+    <details class="train-notes"><summary>查看训练设置</summary><p>训练 / 验证词元 ${report.trainTokens} / ${report.validationTokens}。批量 ${report.batchSize} 句，Adam 学习率 ${report.learningRate}，数据种子 ${report.shuffleSeed}。初始训练 / 验证损失 ${fixed(first.train)} / ${fixed(first.validation)}。</p><p>${moe ? '训练使用 RoPE 和 Top-2 MoE。注意力、路由器、被选专家、LayerNorm、Embedding 和输出层参与更新。Dense 路径使用初始化权重。' : '训练使用 RoPE 和 Dense FFN。Embedding、注意力投影、Dense FFN、LayerNorm 仿射参数与输出层参与更新。MoE 路由器和专家使用初始化权重。'}</p></details></div>`;
 }
 
 export function paintTraining(canvas, detail, report, epoch, selectedLabel = '已保存') {

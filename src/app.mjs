@@ -1,10 +1,12 @@
 import {BACKBONE_SEED, BOS, EOS, CONFIG, createModel, forward, generate, serializeExperiment, softmax} from './model.mjs';
 import {createComparison} from './compare.mjs';
-import {ARCHITECTURE_ID, loadCheckpoint, parameterCount, denseParameters} from './checkpoint.mjs';
+import {loadCheckpoint, pathScale, pathStatus} from './checkpoint.mjs';
 import {paintTraining, trainingMarkup} from './training-report.mjs';
 import {createTrainingLab, downloadJSON} from './training-lab.mjs';
 import {createBpeLab} from './bpe-lab.mjs';
 import {MERGE_START} from './bpe.mjs';
+import {collectRouting,createRoutingStats,summarizeRouting} from './moe.mjs';
+import {routingLegend,routingPanel} from './routing-view.mjs';
 
 const $ = (id) => document.getElementById(id);
 const ui = {visual: $('visual'), lesson: $('lesson'), generation: $('generation'), prompt: $('prompt')};
@@ -20,7 +22,7 @@ const stages = {
   logits: ['▤', 'Logits', '词表投影', '下一个词元有哪些候选？', '最后一层的末位置向量，经过归一化，再和输出权重的每一行做点积，加上偏置。每个词元得到一个原始分数。', 'logits = Wᵤ · LayerNorm(x[last]) + b', 'Logit 可以为负，且总和没有约束。用输出层标签切换 Softmax 与原始分数。全词表也包含只在序列开头使用的 BOS。'],
   sampling: ['◉', 'Sampling', '选择下一个词元', '最终选中了什么？', 'Temperature 缩放 Logit。Top-k 先保留分数靠前的候选，Top-p 再保留累计概率达到阈值的最小前缀。候选最后重新归一化。', 'pᵢ ∝ exp(logitᵢ / T)', '随机数落在某个候选的累计概率区间时，该候选被选中。种子相同、参数相同、输入相同，就能重播同一序列。'],
   cache: ['▱', 'KV Cache', '', '为什么要缓存 K 和 V？', '旧位置的表示受因果屏蔽保护。新词元加入时，当前层只需要新增这一位置的 Q、K、V，再用新 Q 查询已有的键和值。', 'K ← concat(K, kₜ), V ← concat(V, vₜ)', '首步需要处理整个提示。此图按层计算每个词元对的注意力点积次数，忽略 head 数，不代表一次性能基准测试。'],
-  moe: ['⋈', 'MoE 路由', '', '这个词元经过哪些专家？', '路由器给每个专家打分，选出最高的两个。两者的 Logit 重新 Softmax 后，用归一化权重合成输出。', 'y = Σ softmax(g[top 2])ᵢ · expertᵢ(x)', '专家是独立的 FFN。可选稀疏路径使用固定种子权重，输出层以 Dense 路径训练。'],
+  moe: ['⋈', 'MoE 路由', '', '这个词元经过哪些专家？', '路由器给每个专家打分，选出最高的两个。两者的 Logit 重新 Softmax 后，用归一化权重合成输出。', 'y = Σ softmax(g[top 2])ᵢ · expertᵢ(x)', '训练 MoE 时，每条词元路径只给被选中专家传主损失梯度。路由器获得门控梯度，开启负载均衡后还会获得全量概率的辅助梯度。单词元激活参数包括一个 Embedding 行、实际执行的子层和整张输出投影。'],
   position: ['∠', '位置编码', '', '模型怎么区分词元位置？', 'RoPE 用位置决定旋转角，把每头 Q 和 K 的相邻维度成对旋转。绝对位置编码则在 Embedding 阶段加上正弦和余弦向量。', 'θᵢ = pos / 10000^(2i / dₕ)', '同一维度对的旋转保留向量长度。关闭位置编码后，模型仍然保留因果屏蔽。']
 };
 stages.compare = ['⇄', 'A/B 对比', '', '', '', '', ''];
@@ -54,7 +56,7 @@ let ablationComparison;
 const comparison = createComparison();
 const trainingLab = createTrainingLab(useCustomCheckpoint);
 const bpeLab = createBpeLab();
-const usesDenseWeights = () => modelType !== 'readout';
+const usesTrainedBackbone = () => modelType !== 'readout';
 
 function nav(items) {
   return items.map((id, i) => {
@@ -105,6 +107,7 @@ function run({prompt = ui.prompt.value, reset = true, play = false} = {}) {
   stop();
   activePrompt = prompt;
   settings = readSettings();
+  $('mode-status').textContent = pathStatus(model,settings.mode);
   $('maxNew').value = settings.maxNew;
   $('seed').value = settings.seed;
   frames = generate(model, prompt, settings);
@@ -260,10 +263,16 @@ function showCache() {
 
 function showMoe() {
   const data = row().ffn;
-  if (!data.runs) return '<p class="caption">当前使用 Dense FFN。开启可选的 Top-2 MoE 后，查看同一提示的路由与输出变化。</p><div class="subsection"><button class="primary" style="min-height:36px" data-action="enable-moe" type="button">启用 Top-2 MoE</button></div>';
-  return section('选择词元') + tokenButtons() + `<div class="subsection">${section('路由概率', '<p>选中两个专家后再次 Softmax</p>')}${bars(data.routerProbabilities.map((probability, id) => ({name:`专家 ${id+1}`, value:probability, display:pct(probability), picked:data.runs.some((item) => item.expert === id)})))}</div>` +
+  if (!data.runs) return `<p class="caption">当前使用 Dense FFN。启用 Top-2 MoE 后可查看同一提示的路由与输出。${pathStatus(model,'moe')}。</p><div class="subsection"><button class="primary" style="min-height:36px" data-action="enable-moe" type="button">启用 Top-2 MoE</button></div>`;
+  const {parameters,active} = pathScale(model,'moe');
+  const routing = summarizeRouting(collectRouting(createRoutingStats(CONFIG.layers,CONFIG.experts),frame().trace));
+  const trainingAssignments = model.trainedMode === 'moe' ? trainingMetadata.history[trainingMetadata.selectedEpoch].trainingAssignments : undefined;
+  const population = `<div class="stats-grid">${metric(model.trainedMode === 'moe' ? parameters.toLocaleString('en-US') : '—','该路径参与训练参数')}${metric(active.toLocaleString('en-US'),'单词元激活参数')}${metric(fixed(routing.aux),'当前前缀辅助项')}</div>`;
+  return `<p class="caption route-status">${pathStatus(model,'moe')}</p>`+population+
+    section('前缀内逐层专家分配') + routingPanel(routing,layer,trainingAssignments)+`<p class="caption route-status">${routingLegend}</p>`+
+    section('选择词元') + tokenButtons() + `<div class="subsection">${section('路由概率', '<p>选中两个专家后再次 Softmax</p>')}${bars(data.routerProbabilities.map((probability, id) => ({name:`专家 ${id+1}`, value:probability, display:pct(probability), picked:data.runs.some((item) => item.expert === id)})))}</div>` +
     inspector(data.runs.map((item) => `<strong>E${item.expert+1}</strong><span>混合权重 ${pct(item.weight)}</span>`).join('')) +
-    `<div class="subsection">${vectors([...data.runs.map((item) => [`E${item.expert+1} 输出`, item.output]), ['混合输出',data.output]])}</div>`;
+    `<div class="subsection">${vectors([['路由 Logits',data.routerLogits],...data.runs.map((item) => [`E${item.expert+1} 输出`, item.output]), ['混合输出',data.output]])}</div>`;
 }
 
 function showPosition() {
@@ -280,8 +289,8 @@ function showPosition() {
 }
 
 function showTraining() {
-  return trainingMarkup(usesDenseWeights() ? trainingMetadata : null,
-    usesDenseWeights() ? model.trainedParameters : 0, selectedEpoch);
+  return trainingMarkup(usesTrainedBackbone() ? trainingMetadata : null,
+    usesTrainedBackbone() ? model.trainedParameters : 0, selectedEpoch);
 }
 
 function drawPlane(id, title, before, after) {
@@ -351,7 +360,7 @@ function render({keepFocus = false} = {}) {
     drawPlane('q-plane','Q',row().q[head],row().queries[head]);
     drawPlane('k-plane','K',row().k[head],row().keys[head]);
   }
-  if (stage === 'training' && usesDenseWeights()) drawTraining(selectedEpoch);
+  if (stage === 'training' && usesTrainedBackbone()) drawTraining(selectedEpoch);
   const detailOpen = ui.lesson.querySelector('details')?.open;
   if (ui.lesson.dataset.stage !== lessonKey) {
     ui.lesson.innerHTML = `<div class="lesson-title"><span class="lesson-icon" aria-hidden="true">${icon}</span><h2>${lessonTitle}</h2></div><p>${explanation}</p><div class="equation">${formula}</div><details ${detailOpen ? 'open' : ''}><summary>深入查看</summary><p>${further}</p></details>`;
@@ -486,6 +495,12 @@ function drawTraining(epoch) {
   selectedEpoch = epoch;
   $('training-epoch').value = epoch;
   paintTraining($('training-chart'),$('training-epoch-detail'),trainingMetadata,epoch);
+  const point = trainingMetadata.history[epoch];
+  const routing = point.validationRouting;
+  if (routing) {
+    $('training-route-detail').innerHTML = routingPanel(routing,undefined,point.trainingAssignments);
+    $('training-route-aux').textContent = `验证辅助项 ${fixed(routing.aux)} · λ ${trainingMetadata.auxWeight}`;
+  }
 }
 $('settings-toggle').addEventListener('click', () => {
   $('settings').hidden = !$('settings').hidden;
@@ -526,8 +541,9 @@ $('export-experiment').addEventListener('click', () => {
     model: {
       name:'AttnVista Tiny', variant:modelType, configuration:CONFIG, parameterCount:model.size, vocabularySize:model.tokens.size,
       tokenizer:model.tokens.kind === 'byte-bpe' ? {kind:model.tokens.kind,merges:model.tokens.merges} : {kind:model.tokens.kind},
-      weights:usesDenseWeights() ?
-        {backbone:'end-to-end trained dense path', initializationSeed:modelLibrary.get(modelType).initializationSeed, checkpointVersion:modelLibrary.get(modelType).checkpointVersion, architecture:ARCHITECTURE_ID,
+      weights:usesTrainedBackbone() ?
+        {backbone:`end-to-end trained ${model.trainedMode} path`, trainedMode:model.trainedMode, initializationSeed:modelLibrary.get(modelType).initializationSeed,
+          checkpointVersion:modelLibrary.get(modelType).checkpointVersion, architecture:modelLibrary.get(modelType).architecture,
           trainedParameters:model.trainedParameters, training:trainingMetadata} :
         {backbone:'seeded initialization', backboneSeed:BACKBONE_SEED, readout:'trained output projection and bias', training:trainingMetadata}
     },
@@ -538,7 +554,7 @@ $('export-experiment').addEventListener('click', () => {
     timeline:{step:frameIndex+1, totalSteps:frames.length, playbackMode:$('play-mode').value, stage},
     settings,
     selection:{layer,head,query:qIndex(),key:kIndex(),matrixMode,logitMode,expertFocus,
-      ...(stage === 'training' && usesDenseWeights() ? {epoch:selectedEpoch} : {})},
+      ...(stage === 'training' && usesTrainedBackbone() ? {epoch:selectedEpoch} : {})},
     current,
     ...(stage === 'compare' ? {comparison:comparison.snapshot()} : {})
   };
@@ -554,13 +570,14 @@ async function fetchJSON(path) {
 }
 
 function showModelInfo() {
-  const dense = usesDenseWeights();
-  $('model-name').textContent = modelType === 'custom' ? 'Tiny · 本机自训' : dense ? 'Tiny · 端到端训练' : 'Tiny · 输出层训练';
+  const trained = usesTrainedBackbone();
+  $('model-name').textContent = modelType === 'custom' ? `自训 Tiny · ${model.trainedMode === 'moe' ? 'MoE' : 'Dense'}` : trained ? 'Tiny · 端到端训练' : 'Tiny · 输出层训练';
   $('model-size').textContent = `${model.size.toLocaleString('en-US')} 个权重 · ${model.tokens.size} 个词元`;
-  $('model-description').textContent = dense ?
-    'Dense 路径从 Embedding 到 Logits 均参与训练。MoE 专家和路由器仍由固定种子初始化。' :
+  $('model-description').textContent = trained ?
+    (model.trainedMode === 'moe' ? 'Top-2 路由器和专家参与端到端训练。Dense FFN 由固定种子初始化。' :
+      'Dense 路径从 Embedding 到 Logits 均参与训练。MoE 专家和路由器由固定种子初始化。') :
     '输出层用自写中英短句训练。其余权重按固定种子初始化。';
-  $('train-stats').textContent = dense ?
+  $('train-stats').textContent = trained ?
     `${model.trainedParameters.toLocaleString('en-US')} 个参数参与训练 · 保存第 ${trainingMetadata.selectedEpoch} 轮` :
     `${trainingMetadata.sentences} 条短句 · 训练损失 ${trainingMetadata.initialLoss.toFixed(2)} → ${trainingMetadata.finalLoss.toFixed(2)}`;
 }
@@ -571,6 +588,7 @@ function activateModel(type, entry) {
   }
   ({model,report:trainingMetadata} = entry);
   modelType = type;
+  $('mode').value = model.trainedMode ?? 'dense';
   selectedEpoch = trainingMetadata.selectedEpoch;
   $('model-select').value = modelType;
   showModelInfo();
@@ -580,8 +598,9 @@ function activateModel(type, entry) {
 
 function prepareCheckpoint(payload) {
   const {model:next,report} = loadCheckpoint(payload);
-  next.trainedParameters = parameterCount(denseParameters(next));
-  return {model:next,report,initializationSeed:payload.initializationSeed,checkpointVersion:payload.schemaVersion};
+  next.trainedParameters = pathScale(next,next.trainedMode).parameters;
+  return {model:next,report,initializationSeed:payload.initializationSeed,
+    checkpointVersion:payload.schemaVersion,architecture:payload.architecture};
 }
 
 function useCustomCheckpoint(payload) {

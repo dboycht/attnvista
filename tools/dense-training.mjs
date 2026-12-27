@@ -1,5 +1,6 @@
 import {BOS, EOS, CONFIG, GELU_CUBIC, GELU_SCALE, createSession, dot, random, rotate, softmax} from '../src/model.mjs';
-import {denseParameters} from '../src/checkpoint.mjs';
+import {trainableParameters} from '../src/checkpoint.mjs';
+import {collectRouting,createRoutingStats,summarizeRouting} from '../src/moe.mjs';
 
 const zeros = (size) => Array(size).fill(0);
 const sums = (a,b) => a.map((value,i) => value+b[i]);
@@ -89,15 +90,50 @@ function lossFor(logits, target) {
   return max + Math.log(sum) - logits[target];
 }
 
-export function forwardTraining(model, example) {
-  const session = createSession(model);
+export function forwardTraining(model, example, mode = model.trainedMode ?? 'dense') {
+  const session = createSession(model,{mode});
   const predictions = example.input.map((id) => session.append(id));
   const loss = predictions.reduce((sum,{logits},i) => sum + lossFor(logits,example.target[i]),0);
   return {predictions, trace:session.trace(predictions.at(-1)), loss};
 }
 
-export function gradientsFor(model, example, gradient = zeroTree(denseParameters(model))) {
-  const {predictions,trace,loss} = forwardTraining(model,example);
+function ffnBackward(weights, run, input, upstream, gradient) {
+  const dActivation = linearBackward(weights.down,run.active,upstream,gradient.down);
+  const dPre = run.pre.map((value,j) => dActivation[j]*geluGradient(value));
+  return linearBackward(weights.up,input,dPre,gradient.up);
+}
+
+function moeBackward(block, row, upstream, gradient, balance, auxScale) {
+  const {runs,routerProbabilities} = row.ffn;
+  const input = row.ffnInput;
+  const dNorm = zeros(input.length);
+  const dGates = runs.map(({output}) => dot(upstream,output));
+  const gateMean = runs.reduce((sum,run,i) => sum + run.weight*dGates[i],0);
+  const balanceMean = dot(routerProbabilities,balance);
+  // Treat the discrete top-k assignments as fixed. The auxiliary gradient flows through the full softmax.
+  const dRouter = routerProbabilities.map((probability,i) => auxScale*probability*(balance[i]-balanceMean));
+  for (const [i,run] of runs.entries()) {
+    dRouter[run.expert] += run.weight*(dGates[i]-gateMean);
+    const dExpert = upstream.map((value) => value*run.weight);
+    accumulate(dNorm,ffnBackward(block.experts[run.expert],run,input,dExpert,gradient.experts[run.expert]));
+  }
+  accumulate(dNorm,linearBackward(block.router,input,dRouter,gradient.router));
+  return dNorm;
+}
+
+function routingFor(passes) {
+  const stats = createRoutingStats(CONFIG.layers,CONFIG.experts);
+  for (const {trace} of passes) collectRouting(stats,trace);
+  return summarizeRouting(stats);
+}
+
+export function gradientsFor(model, example, gradient, {mode = model.trainedMode ?? 'dense',auxWeight = 0, routing,pass} = {}) {
+  gradient ??= zeroTree(trainableParameters(model,mode));
+  pass ??= forwardTraining(model,example,mode);
+  const {predictions,trace,loss} = pass;
+  const moe = mode === 'moe';
+  const balance = moe ? routing ?? routingFor([pass]) : null;
+  const auxScale = auxWeight*CONFIG.experts/CONFIG.layers;
   let upstream = predictions.map(({logits,features,finalNorm},i) => {
     const dLogits = softmax(logits);
     dLogits[example.target[i]] -= 1;
@@ -109,9 +145,9 @@ export function gradientsFor(model, example, gradient = zeroTree(denseParameters
     const gradients = gradient.blocks[layer];
     const {rows} = trace.layers[layer];
     const dResidual = rows.map((row,i) => {
-      const dActivation = linearBackward(block.dense.down,row.ffn.active,upstream[i],gradients.dense.down);
-      const dPre = row.ffn.pre.map((value,j) => dActivation[j]*geluGradient(value));
-      const dNorm = linearBackward(block.dense.up,row.ffnInput,dPre,gradients.dense.up);
+      const dNorm = moe ?
+        moeBackward(block,row,upstream[i],gradients,balance.layers[layer].assignmentShare,auxScale) :
+        ffnBackward(block.dense,row.ffn,row.ffnInput,upstream[i],gradients.dense);
       return sums(upstream[i],normBackward(row.ffnNorm,block.normFfn,dNorm,gradients.normFfn));
     });
     const dHeads = rows.map((row,i) => linearBackward(block.output,row.attention.flatMap(({output}) => output),dResidual[i],gradients.output));
@@ -124,7 +160,7 @@ export function gradientsFor(model, example, gradient = zeroTree(denseParameters
     });
   }
   example.input.forEach((id,i) => accumulate(gradient.embedding[id],upstream[i]));
-  return {gradient,loss};
+  return {gradient,loss,aux:balance?.aux};
 }
 
 export function shuffled(values, next) {
@@ -136,8 +172,10 @@ export function shuffled(values, next) {
   return order;
 }
 
-export function* denseTrainingSteps(model, train, validation, {epochs,batchSize,learningRate,shuffleSeed,keepEpochs = false}) {
-  const parameters = denseParameters(model);
+export function* denseTrainingSteps(model, train, validation, {epochs,batchSize,learningRate,shuffleSeed,keepEpochs = false,auxWeight = 0}) {
+  const mode = model.trainedMode ?? 'dense';
+  const moe = mode === 'moe';
+  const parameters = trainableParameters(model,mode);
   const weights = tensorRows(parameters);
   const first = weights.map((row) => zeros(row.length));
   const second = weights.map((row) => zeros(row.length));
@@ -146,22 +184,31 @@ export function* denseTrainingSteps(model, train, validation, {epochs,batchSize,
   const history = [];
   let best;
   let checkpoint;
+  const trainingAssignments = moe ? Array.from({length:CONFIG.layers},() => zeros(CONFIG.experts)) : null;
   function* evaluate(examples, phase, epoch) {
     let loss = 0;
     let count = 0;
+    const stats = moe ? createRoutingStats(CONFIG.layers,CONFIG.experts) : null;
     for (const [i,example] of examples.entries()) {
-      loss += forwardTraining(model,example).loss;
+      const pass = forwardTraining(model,example,mode);
+      loss += pass.loss;
+      if (stats) collectRouting(stats,pass.trace);
       count += example.input.length;
       yield {type:'progress',phase,epoch,completed:i+1,total:examples.length};
     }
-    return loss/count;
+    return {loss:loss/count,routing:stats ? summarizeRouting(stats) : null};
   }
   for (let epoch = 0; epoch <= epochs; epoch++) {
     const order = epoch ? shuffled(train,next) : [];
     for (let offset = 0; offset < order.length; offset += batchSize) {
       const batch = order.slice(offset,offset+batchSize);
       const gradient = zeroTree(parameters);
-      for (const example of batch) gradientsFor(model,example,gradient);
+      if (moe) {
+        const passes = batch.map((example) => forwardTraining(model,example,mode));
+        const routing = routingFor(passes);
+        routing.layers.forEach(({counts},i) => accumulate(trainingAssignments[i],counts));
+        batch.forEach((example,i) => gradientsFor(model,example,gradient,{mode,auxWeight,routing,pass:passes[i]}));
+      } else for (const example of batch) gradientsFor(model,example,gradient);
       const grads = tensorRows(gradient);
       const count = batch.reduce((sum,{input}) => sum + input.length,0);
       const norm = Math.sqrt(grads.reduce((sum,row) => sum + dot(row,row),0));
@@ -180,9 +227,11 @@ export function* denseTrainingSteps(model, train, validation, {epochs,batchSize,
       }
       yield {type:'progress',phase:'update',epoch,completed:Math.min(offset+batchSize,order.length),total:order.length};
     }
-    const trainLoss = yield* evaluate(train,'train',epoch);
-    const validationLoss = yield* evaluate(validation,'validation',epoch);
-    const point = {epoch,train:trainLoss,validation:validationLoss};
+    const trainEval = yield* evaluate(train,'train',epoch);
+    const validationEval = yield* evaluate(validation,'validation',epoch);
+    const point = {epoch,train:trainEval.loss,validation:validationEval.loss,
+      ...(moe ? {trainRouting:trainEval.routing,validationRouting:validationEval.routing,
+        trainingAssignments:trainingAssignments.map((counts) => [...counts])} : {})};
     if (![point.train,point.validation].every(Number.isFinite)) throw new Error('Non-finite loss');
     history.push(point);
     const improved = !best || point.validation < best.validation;

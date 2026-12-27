@@ -1,4 +1,5 @@
 import {compareConfigurations, CONFIG} from './model.mjs';
+import {pathStatus} from './checkpoint.mjs';
 
 const escape = (value) => String(value).replace(/[&<>"']/g, (char) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const format = (value, decimals = 3) => value.toFixed(decimals);
@@ -28,7 +29,7 @@ function initMarkup(root) {
   root.innerHTML = `<div class="visual-heading"><h2><span class="stage-tag">实验</span>A/B 对比实验室</h2><span class="caption">共享前缀 · 共享随机数</span></div>
     <div class="visual-body compare-lab"><div class="compare-context"><div><h3>本步共同前缀</h3><div data-pair-output="prefix" class="output-text"></div></div>
     <div class="compare-actions"><label>共享种子<input data-pair="seed" type="number" min="0" max="4294967295" step="1"></label><button type="button" data-pair="main">当前参数填入 A</button><button type="button" data-pair="copy">复制 A → B</button><button type="button" data-pair="swap">交换 A/B</button></div></div>
-    <div class="compare-columns">${controls('A')}${controls('B')}</div>
+    <div class="compare-columns">${controls('A')}${controls('B')}</div><div class="compare-columns route-compare" data-pair-output="paths"></div>
     <div class="compare-metrics" data-pair-output="metrics" aria-live="polite"></div>
     <div class="section-line compare-heading"><h3>注意力矩阵</h3><div class="compare-selectors">
     <label>层 <select data-pair="layer">${options(range(CONFIG.layers).map((i) => [i, `L${i+1}`]))}</select></label>
@@ -132,7 +133,9 @@ export function createComparison() {
       const greedy = form.querySelector('[name="strategy"]').value === 'greedy';
       for (const name of ['temperature','topK','topP']) form.querySelector(`[name="${name}"]`).disabled = greedy;
     }
-    result = compareConfigurations(model,ids,config(a),config(b),state.seed);
+    const configs = [config(a),config(b)];
+    output('paths').innerHTML = configs.map(({mode},i) => `<p class="caption" data-routed-path="${i ? 'B' : 'A'}">${i ? 'B' : 'A'} · ${pathStatus(model,mode)}</p>`).join('');
+    result = compareConfigurations(model,ids,...configs,state.seed);
     const metric = (label,value) => `<div class="metric"><strong>${value}</strong><span>${label}</span></div>`;
     output('metrics').innerHTML = metric('共同随机数',format(result.draw,5)) +
       metric('A 选中',escape(model.tokens.label(result.a.choice.id))) + metric('B 选中',escape(model.tokens.label(result.b.choice.id))) +
@@ -197,6 +200,10 @@ export function createComparison() {
       root.addEventListener('change',handleInput);
       root.addEventListener('click',handleClick);
       state.seed = activeSettings.seed;
+    }
+    if (model !== loadedModel && loadedModel.trainedMode) {
+      state.A.mode = state.B.mode = loadedModel.trainedMode;
+      if (output('prefix')) forms().forEach((form) => { form.querySelector('[name="mode"]').value = loadedModel.trainedMode; });
     }
     model = loadedModel;
     ids = prefix;

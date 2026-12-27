@@ -1,14 +1,17 @@
 import {BACKBONE_SEED, CONFIG, createModel} from './model.mjs';
+import {ROUTED_EXPERTS, validRouting, validTrainingAssignments} from './moe.mjs';
 
 export const CHECKPOINT_VERSION = 1;
 export const BPE_CHECKPOINT_VERSION = 2;
+export const MOE_CHECKPOINT_VERSION = 3;
 export const ARCHITECTURE_ID = 'attnvista-dense-rope-24x2';
+export const MOE_ARCHITECTURE_ID = 'attnvista-moe-rope-24x2-top2';
 
 function affine() {
   return {gain:Array(CONFIG.width).fill(1), bias:Array(CONFIG.width).fill(0)};
 }
 
-export function createTrainableModel(vocabularySpec, initializationSeed = BACKBONE_SEED) {
+export function createTrainableModel(vocabularySpec, initializationSeed = BACKBONE_SEED, mode = 'dense') {
   const model = createModel(vocabularySpec,undefined,initializationSeed);
   for (const block of model.blocks) {
     block.normAttention = affine();
@@ -16,21 +19,38 @@ export function createTrainableModel(vocabularySpec, initializationSeed = BACKBO
   }
   model.normOutput = affine();
   model.size += (2 * CONFIG.layers + 1) * 2 * CONFIG.width;
+  model.trainedMode = mode;
   return model;
 }
 
 export function denseParameters(model) {
+  return trainableParameters(model,'dense');
+}
+
+export function trainableParameters(model, mode = model.trainedMode ?? 'dense') {
   return {
     embedding:model.embedding,
     output:model.output,
     normOutput:model.normOutput,
-    blocks:model.blocks.map(({query,key,value,output,dense,normAttention,normFfn}) =>
-      ({query,key,value,output,dense,normAttention,normFfn}))
+    blocks:model.blocks.map(({query,key,value,output,dense,normAttention,normFfn,router,experts}) =>
+      ({query,key,value,output,...(mode === 'moe' ? {router,experts} : {dense}),normAttention,normFfn}))
   };
 }
 
 export function parameterCount(value) {
-  return typeof value === 'number' ? 1 : Object.values(value).reduce((sum, child) => sum + parameterCount(child), 0);
+  return typeof value === 'number' ? 1 : Object.values(value ?? {}).reduce((sum, child) => sum + parameterCount(child), 0);
+}
+
+export function pathScale(model, mode) {
+  const parameters = parameterCount(trainableParameters(model,mode));
+  const inactiveEmbeddings = (model.tokens.size-1)*CONFIG.width;
+  const unusedExperts = mode === 'moe' ? CONFIG.layers*(CONFIG.experts-ROUTED_EXPERTS)*2*CONFIG.width*CONFIG.hidden : 0;
+  return {parameters,active:parameters-inactiveEmbeddings-unusedExperts};
+}
+
+export function pathStatus(model, mode) {
+  if (!model.trainedMode) return 'FFN 为初始化权重 · 仅输出层训练';
+  return model.trainedMode === mode ? '此路径已参与端到端训练' : '此 FFN 路径仍为初始化权重';
 }
 
 function assignTensor(target, source, path) {
@@ -63,13 +83,15 @@ export function validateReport(report) {
 }
 
 export function loadCheckpoint(payload) {
-  if (![CHECKPOINT_VERSION,BPE_CHECKPOINT_VERSION].includes(payload?.schemaVersion) || payload.architecture !== ARCHITECTURE_ID ||
+  const mode = payload?.schemaVersion === MOE_CHECKPOINT_VERSION ? 'moe' : 'dense';
+  const architecture = mode === 'moe' ? MOE_ARCHITECTURE_ID : ARCHITECTURE_ID;
+  if (![CHECKPOINT_VERSION,BPE_CHECKPOINT_VERSION,MOE_CHECKPOINT_VERSION].includes(payload?.schemaVersion) || payload.architecture !== architecture ||
       !Number.isInteger(payload.initializationSeed) || payload.initializationSeed < 0 || payload.initializationSeed > 4294967295) {
     throw new TypeError('Unsupported AttnVista checkpoint');
   }
   let spec;
-  if (payload.schemaVersion === CHECKPOINT_VERSION) {
-    const chars = payload.chars;
+  if (payload.schemaVersion === CHECKPOINT_VERSION || payload.tokenizer?.kind === 'characters' && mode === 'moe') {
+    const chars = mode === 'moe' ? payload.tokenizer.chars : payload.chars;
     if (!Array.isArray(chars) || !chars.length || chars.length > 2048 || new Set(chars).size !== chars.length ||
         !chars.every((char) => typeof char === 'string' && Array.from(char).length === 1)) {
       throw new TypeError('Invalid checkpoint vocabulary');
@@ -80,7 +102,16 @@ export function loadCheckpoint(payload) {
     spec = payload.tokenizer;
   }
   validateReport(payload.report);
-  const model = createTrainableModel(spec,payload.initializationSeed);
-  assignTensor(denseParameters(model),payload.parameters,'parameters');
+  if (mode === 'moe') {
+    const {report} = payload;
+    if (report.mode !== 'moe' || !Number.isFinite(report.auxWeight) || report.auxWeight < 0 || report.auxWeight > 0.5 ||
+        !report.history.every((point) => validRouting(point.trainRouting,CONFIG.layers,CONFIG.experts,report.trainTokens) &&
+          validRouting(point.validationRouting,CONFIG.layers,CONFIG.experts,report.validationTokens) &&
+          validTrainingAssignments(point.trainingAssignments,CONFIG.layers,CONFIG.experts,point.epoch*report.trainTokens))) {
+      throw new TypeError('Invalid MoE routing report');
+    }
+  }
+  const model = createTrainableModel(spec,payload.initializationSeed,mode);
+  assignTensor(trainableParameters(model,mode),payload.parameters,'parameters');
   return {model,report:payload.report};
 }
