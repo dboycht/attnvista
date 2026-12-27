@@ -1,0 +1,249 @@
+export const CONFIG = Object.freeze({width: 24, heads: 3, layers: 2, hidden: 48, experts: 3, context: 48});
+export const BOS = 0;
+export const EOS = 1;
+const BYTE = 2;
+const FIRST_CHAR = BYTE + 256;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+export function vocabulary(corpus) {
+  const printable = Array.from({length: 95}, (_, i) => String.fromCharCode(32 + i));
+  return [...new Set([...printable, ...corpus.join('')])];
+}
+
+export function tokenizer(chars) {
+  const ids = new Map(chars.map((char, index) => [char, index + FIRST_CHAR]));
+  const encode = (input) => Array.from(input).flatMap((char) =>
+    ids.has(char) ? [ids.get(char)] : Array.from(encoder.encode(char), (byte) => byte + BYTE));
+  const label = (id) => {
+    if (id === BOS) return 'BOS';
+    if (id === EOS) return 'EOS';
+    if (id < FIRST_CHAR) return `0x${(id - BYTE).toString(16).padStart(2, '0').toUpperCase()}`;
+    return chars[id - FIRST_CHAR] === ' ' ? '\u2423' : chars[id - FIRST_CHAR];
+  };
+  const decode = (tokens) => {
+    let result = '';
+    let bytes = [];
+    for (const id of [...tokens, EOS]) {
+      if (id >= BYTE && id < FIRST_CHAR) {
+        bytes.push(id - BYTE);
+        continue;
+      }
+      result += decoder.decode(Uint8Array.from(bytes));
+      bytes = [];
+      if (id >= FIRST_CHAR) result += chars[id - FIRST_CHAR];
+    }
+    return result;
+  };
+  return {encode, decode, label, size: FIRST_CHAR + chars.length};
+}
+
+export function random(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+export function dot(a, b) {
+  return a.reduce((sum, value, i) => sum + value * b[i], 0);
+}
+
+export function softmax(values) {
+  const max = Math.max(...values);
+  if (max === -Infinity) return values.map(() => 0);
+  const weights = values.map((value) => Math.exp(value - max));
+  const sum = weights.reduce((a, b) => a + b, 0);
+  return weights.map((value) => value / sum);
+}
+
+const add = (a, b) => a.map((value, i) => value + b[i]);
+const project = (matrix, input) => matrix.map((row) => dot(input, row));
+const gelu = (x) => 0.5 * x * (1 + Math.tanh(Math.sqrt(2 / Math.PI) * (x + 0.044715 * x ** 3)));
+function norm(input) {
+  const mean = input.reduce((sum, x) => sum + x, 0) / input.length;
+  const centered = input.map((x) => x - mean);
+  const scale = Math.sqrt(dot(centered, centered) / input.length + 1e-5);
+  return centered.map((x) => x / scale);
+}
+
+export function rotate(input, position) {
+  const result = [...input];
+  for (let i = 0; i < input.length; i += 2) {
+    const angle = position / 10000 ** (i / input.length);
+    result[i] = input[i] * Math.cos(angle) - input[i + 1] * Math.sin(angle);
+    result[i + 1] = input[i] * Math.sin(angle) + input[i + 1] * Math.cos(angle);
+  }
+  return result;
+}
+
+export function positionalVector(position) {
+  return Array.from({length: CONFIG.width}, (_, i) => {
+    const phase = position / 10000 ** (2 * Math.floor(i / 2) / CONFIG.width);
+    return 0.35 * (i % 2 ? Math.cos(phase) : Math.sin(phase));
+  });
+}
+
+export function createModel(chars, readout) {
+  const tokens = tokenizer(chars);
+  const {width, hidden, layers, experts} = CONFIG;
+  const next = random(271828);
+  const matrix = (rows, cols, gain) => Array.from({length: rows}, () =>
+    Array.from({length: cols}, () => (2 * next() - 1) * gain / Math.sqrt(cols)));
+  const expert = () => ({up: matrix(hidden, width, 1.6), down: matrix(width, hidden, 1.1)});
+  const embedding = matrix(tokens.size, width, 5);
+  const blocks = Array.from({length: layers}, () => ({
+    query: matrix(width, width, 2), key: matrix(width, width, 2), value: matrix(width, width, 1.6),
+    output: matrix(width, width, 1.35), dense: expert(), router: matrix(experts, width, 2),
+    experts: Array.from({length: experts}, expert)
+  }));
+  const output = readout ?? matrix(tokens.size, width + 1, 0.12);
+  const perLayer = 4 * width ** 2 + experts * width + (1 + experts) * 2 * width * hidden;
+  const size = tokens.size * (2 * width + 1) + layers * perLayer;
+  return {tokens, embedding, blocks, output, size};
+}
+
+export function attentionRow(query, keys, values, position) {
+  const scores = keys.map((key, i) => i <= position ? dot(query, key) / Math.sqrt(query.length) : -Infinity);
+  const weights = softmax(scores);
+  const output = query.map((_, i) => weights.reduce((sum, weight, j) => sum + weight * values[j][i], 0));
+  return {scores, weights, output};
+}
+
+function feedForward(block, input, mode) {
+  if (mode !== 'moe') {
+    const pre = project(block.dense.up, input);
+    const active = pre.map(gelu);
+    return {pre, active, output: project(block.dense.down, active)};
+  }
+  const routerLogits = project(block.router, input);
+  const ranks = routerLogits.map((_, i) => i).sort((a, b) => routerLogits[b] - routerLogits[a]);
+  const selected = ranks.slice(0, 2);
+  const mixture = softmax(selected.map((i) => routerLogits[i]));
+  const runs = selected.map((expert, i) => {
+    const pre = project(block.experts[expert].up, input);
+    const active = pre.map(gelu);
+    return {expert, weight: mixture[i], pre, active, output: project(block.experts[expert].down, active)};
+  });
+  const output = input.map((_, i) => runs.reduce((sum, run) => sum + run.weight * run.output[i], 0));
+  return {routerLogits, routerProbabilities: softmax(routerLogits), runs, output};
+}
+
+export function createSession(model, options = {}) {
+  const positionMode = options.position ?? 'rope';
+  const mode = options.mode ?? 'dense';
+  const {heads, width, context} = CONFIG;
+  const headSize = width / heads;
+  const embeddings = [];
+  const layers = model.blocks.map(() => ({rows: [], keys: [], values: []}));
+  const ids = [];
+
+  function append(id) {
+    const position = ids.length;
+    if (position >= context) throw new RangeError(`Context limit: ${context}`);
+    if (!Number.isInteger(id) || id < 0 || id >= model.tokens.size) throw new RangeError('Invalid token');
+    ids.push(id);
+    const token = model.embedding[id];
+    const positional = positionalVector(position);
+    let stream = positionMode === 'absolute' ? add(token, positional) : token;
+    embeddings.push({token, positional, input: stream});
+    for (const [index, block] of model.blocks.entries()) {
+      const layer = layers[index];
+      const input = stream;
+      const normalized = norm(input);
+      const query = project(block.query, normalized);
+      const key = project(block.key, normalized);
+      const value = project(block.value, normalized);
+      const split = (vector) => Array.from({length: heads}, (_, h) =>
+        vector.slice(h * headSize, (h + 1) * headSize));
+      const q = split(query);
+      const k = split(key);
+      const v = split(value);
+      const transform = (vector) => positionMode === 'rope' ? rotate(vector, position) : vector;
+      const queries = q.map(transform);
+      const keys = k.map(transform);
+      layer.keys.push(keys);
+      layer.values.push(v);
+      const attention = queries.map((head, h) => attentionRow(head,
+        layer.keys.map((row) => row[h]), layer.values.map((row) => row[h]), position));
+      const ablated = options.ablation?.layer === index ? options.ablation.head : null;
+      const attentionOutput = project(block.output, attention.flatMap(({output}, h) =>
+        h === ablated ? output.map(() => 0) : output));
+      const residual = add(input, attentionOutput);
+      const ffnInput = norm(residual);
+      const ffn = feedForward(block, ffnInput, mode);
+      stream = add(residual, ffn.output);
+      layer.rows.push({input, q, k, v, queries, keys, attention, attentionOutput, residual, ffnInput, ffn, output: stream});
+    }
+    const features = [...norm(stream), 1];
+    return {features, logits: project(model.output, features)};
+  }
+
+  function trace(next) {
+    return {
+      ids: [...ids], embeddings: [...embeddings], features: next.features, logits: next.logits,
+      layers: layers.map((layer) => ({rows: [...layer.rows], keys: [...layer.keys], values: [...layer.values]}))
+    };
+  }
+  return {append, trace};
+}
+
+export function forward(model, ids, options) {
+  if (!ids.length) throw new RangeError('At least one token is required');
+  const session = createSession(model, options);
+  let next;
+  for (const id of ids) next = session.append(id);
+  return session.trace(next);
+}
+
+export function distribution(logits, {strategy = 'sample', temperature = 1, topK = 0, topP = 1} = {}) {
+  const ranked = logits.map((logit, id) => ({id, logit})).filter(({id}) => id !== BOS)
+    .sort((a, b) => b.logit - a.logit || a.id - b.id);
+  const candidates = ranked.slice(0, strategy === 'greedy' ? 1 : topK || ranked.length);
+  const initial = softmax(candidates.map(({logit}) => logit / temperature));
+  let cumulative = 0;
+  const retained = candidates.filter((_, index) => {
+    const include = index === 0 || cumulative < topP;
+    cumulative += initial[index];
+    return include;
+  });
+  const weights = softmax(retained.map(({logit}) => logit / temperature));
+  const probabilities = new Map(retained.map(({id}, i) => [id, weights[i]]));
+  return ranked.map((item) => ({...item, probability: probabilities.get(item.id) ?? 0}));
+}
+
+export function sample(ranked, draw) {
+  const available = ranked.filter(({probability}) => probability > 0);
+  let cumulative = 0;
+  for (const item of available) {
+    cumulative += item.probability;
+    if (draw < cumulative) return item;
+  }
+  return available.at(-1);
+}
+
+export function generate(model, prompt, settings = {}) {
+  const encoded = model.tokens.encode(prompt);
+  const maxNew = settings.maxNew ?? 8;
+  if (encoded.length > CONFIG.context - 2) throw new RangeError(`Prompt limit: ${CONFIG.context - 2} tokens`);
+  const ids = [BOS, ...encoded];
+  const nextRandom = random(settings.seed ?? 42);
+  const frames = [];
+  const cached = settings.cache ? createSession(model, settings) : null;
+  let next;
+  if (cached) for (const id of ids) next = cached.append(id);
+  for (let i = 0; i < maxNew && ids.length <= CONFIG.context; i++) {
+    const trace = cached ? cached.trace(next) : forward(model, ids, settings);
+    const ranked = distribution(trace.logits, settings);
+    const draw = nextRandom();
+    const choice = sample(ranked, draw);
+    const count = ids.length;
+    frames.push({trace, ranked, choice, draw, queries: cached && i > 0 ? 1 : count,
+      pairs: cached && i > 0 ? count : count * (count + 1) / 2});
+    if (choice.id === EOS || count === CONFIG.context) break;
+    ids.push(choice.id);
+    if (cached && i + 1 < maxNew) next = cached.append(choice.id);
+  }
+  return frames;
+}

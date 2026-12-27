@@ -1,0 +1,17 @@
+[
+  "The sky is blue.", "The sky is clear.", "The sky is dark at night.",
+  "The sun is warm.", "The sun rises in the east.", "The moon shines at night.",
+  "The sea is blue.", "The river flows to the sea.", "The stars shine in the sky.",
+  "The cat sat on the mat.", "The cat likes milk.", "The dog likes to run.",
+  "The bird sings in the tree.", "The fish swims in the sea.", "The wind blows through the trees.",
+  "Once upon a time, there was a little fox.", "Once upon a time, there was a small village.",
+  "In the garden, flowers grow.", "In the forest, birds sing.", "In winter, snow falls.",
+  "One plus one equals two.", "Two plus two equals four.",
+  "Attention reads the previous tokens.", "A token is a piece of text.",
+  "A language model predicts the next token.", "A model can learn from examples.",
+  "天空是蓝色的。", "天空是晴朗的。", "天空中有白云。", "星星在夜空中闪烁。",
+  "太阳从东方升起。", "月亮在夜晚发光。", "河水流向大海。", "大海是蓝色的。",
+  "小猫喜欢喝牛奶。", "小狗喜欢在草地上跑。", "小鸟在树上唱歌。", "鱼儿在水里游。",
+  "从前有一只小狐狸。", "从前有一座小村庄。", "花园里的花开了。", "冬天会下雪。",
+  "一加一等于二。", "二加二等于四。", "语言模型预测下一个词元。", "注意力读取之前的词元。"
+]

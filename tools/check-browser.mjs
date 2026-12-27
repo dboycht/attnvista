@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdir, writeFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {setTimeout as delay} from 'node:timers/promises';
+
+const browserPath = process.env.BROWSER_BIN;
+assert.ok(browserPath, 'Set BROWSER_BIN to a Chromium-based browser executable');
+const profile = new URL('../.tmp/browser/', import.meta.url);
+const screenshots = new URL('../out/shots/', import.meta.url);
+await Promise.all([mkdir(profile, {recursive:true}), mkdir(screenshots, {recursive:true})]);
+const browser = spawn(browserPath, [
+  '--headless=new', '--disable-background-networking', '--no-first-run', '--no-default-browser-check',
+  '--disable-extensions', '--disable-sync', '--remote-debugging-pipe',
+  `--user-data-dir=${fileURLToPath(profile)}`, 'about:blank'
+], {stdio:['ignore','ignore','ignore','pipe','pipe']});
+const pending = new Map();
+const errors = [];
+let id = 0;
+let buffer = '';
+browser.stdio[4].setEncoding('utf8');
+browser.stdio[4].on('data', (chunk) => {
+  buffer += chunk;
+  let end;
+  while ((end = buffer.indexOf('\0')) >= 0) {
+    const message = JSON.parse(buffer.slice(0,end));
+    buffer = buffer.slice(end+1);
+    if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.text);
+    if (message.method === 'Log.entryAdded' && message.params.entry.level === 'error') errors.push(message.params.entry.text);
+    const completion = pending.get(message.id);
+    if (!completion) continue;
+    pending.delete(message.id);
+    clearTimeout(completion.timeout);
+    if (message.error) completion.reject(new Error(message.error.message));
+    else completion.resolve(message.result);
+  }
+});
+browser.on('error', (error) => {
+  for (const request of pending.values()) { clearTimeout(request.timeout); request.reject(error); }
+  pending.clear();
+});
+function cdp(method, params = {}, sessionId) {
+  const request = ++id;
+  return new Promise((resolve,reject) => {
+    const timeout = setTimeout(() => { pending.delete(request); reject(new Error(`Timed out: ${method}`)); }, 10000);
+    pending.set(request,{resolve,reject,timeout});
+    browser.stdio[3].write(JSON.stringify({id:request,method,params,sessionId})+'\0');
+  });
+}
+try {
+  const {targetId} = await cdp('Target.createTarget',{url:'about:blank'});
+  const {sessionId} = await cdp('Target.attachToTarget',{targetId,flatten:true});
+  const command = (method, params) => cdp(method,params,sessionId);
+  const evaluate = async (expression) => {
+    const result = await command('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+    return result.result.value;
+  };
+  const viewport = (width,height,mobile = false) => command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile});
+  const click = async (selector) => {
+    const point = await evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) throw Error('Missing selector'); node.scrollIntoView({block:'nearest',inline:'nearest'}); const {x,y,width,height}=node.getBoundingClientRect(); return {x:x+width/2,y:y+height/2}; })()`);
+    await command('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
+    await command('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});
+  };
+  const change = (selector,value,event = 'change') => evaluate(`(() => { const node=document.querySelector(${JSON.stringify(selector)}); node.value=${JSON.stringify(value)}; node.dispatchEvent(new Event(${JSON.stringify(event)},{bubbles:true})); })()`);
+  const snap = async (filename) => {
+    await delay(360);
+    const {data} = await command('Page.captureScreenshot',{format:'png'});
+    await writeFile(new URL(filename,screenshots),Buffer.from(data,'base64'));
+  };
+  const byStage = (stage) => `[data-stage="${stage}"]`;
+  const text = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? ''`);
+  await command('Page.enable');
+  await command('Runtime.enable');
+  await command('Log.enable');
+  await viewport(1440, 960);
+  await command('Page.navigate',{url:process.env.ATTNVISTA_URL ?? 'http://127.0.0.1:4173/'});
+  for (let attempts=0; attempts<50; attempts++) {
+    if (await evaluate('Boolean(document.querySelector(".matrix"))')) break;
+    await delay(100);
+  }
+  assert.equal(await evaluate('document.title.startsWith("AttnVista")'), true);
+  assert.equal(await evaluate('document.querySelectorAll(".matrix .cell").length'),121);
+  await snap('attention-1440x960.png');
+  await click(byStage('architecture'));
+  assert.equal(await evaluate('document.querySelectorAll(".arch-block").length'),2);
+  await snap('architecture-1440x960.png');
+  await click('[data-value="attention:1"]');
+  assert.equal(await evaluate('document.querySelector(\'[data-action="layer"][aria-pressed="true"]\').dataset.value'),'1');
+  await click('[data-action="head"][data-value="2"]');
+  await click('[data-value="0:1"]');
+  assert.equal(await evaluate('document.querySelector(".cell[data-selected=true]").dataset.masked'),'true');
+  await click('[data-action="matrix"][data-value="scores"]');
+  assert.equal(await text('.cell[data-selected=true]'),'\u00b7');
+  await click(byStage('tokens'));
+  assert.equal(await evaluate('document.querySelectorAll(".token").length'),11);
+  await click(byStage('embedding'));
+  assert.equal(await evaluate('document.querySelectorAll(".vector-cell").length'),24);
+  await click(byStage('ffn'));
+  assert.ok(await evaluate('document.querySelectorAll(".vector-cell").length') >= 100);
+  await click(byStage('logits'));
+  assert.equal(await evaluate('document.querySelectorAll(".bar-row").length'),12);
+  await click(byStage('sampling'));
+  const sampleBefore = await text('.inspector');
+  await click('#settings-toggle');
+  await change('#strategy','greedy');
+  assert.notEqual(await text('.inspector'),sampleBefore);
+  assert.equal(await evaluate('document.querySelector("#temperature").disabled'),true);
+  await change('#strategy','sample');
+  await change('#temperature','1.40','input');
+  assert.equal(await text('#temperature-value'),'1.40');
+  assert.notEqual(await text('.inspector'),sampleBefore);
+  await change('#temperature','0.80','input');
+  await change('#ablation','1:2');
+  await click(byStage('logits'));
+  assert.match(await text('.checks'),/Logit/);
+  await change('#ablation','');
+  await click('#settings-toggle');
+  await click('#next');
+  await click(byStage('cache'));
+  assert.match(await text('.checks'),/0\.00e\+0/);
+  assert.equal(await text('.metric strong'),'1');
+  await snap('kv-cache-1440x960.png');
+  await click('#settings-toggle');
+  await click('#cache');
+  assert.equal(await text('.metric strong'),'12');
+  await click('#cache');
+  await click('#settings-toggle');
+  await click(byStage('moe'));
+  await click('[data-action="enable-moe"]');
+  assert.equal(await evaluate('document.querySelectorAll(".bar-row.picked").length'),2);
+  await snap('moe-1440x960.png');
+  await click(byStage('position'));
+  assert.equal(await evaluate('document.querySelectorAll("canvas").length'),2);
+  await click('[data-action="position"][data-value="absolute"]');
+  assert.equal(await evaluate('document.querySelectorAll(".vector-cell").length'),72);
+  await click('[data-action="position"][data-value="rope"]');
+  await change('#play-mode','flow');
+  assert.equal(await evaluate('document.querySelector("[aria-current=step]").dataset.stage'),'tokens');
+  await click('#next');
+  assert.equal(await evaluate('document.querySelector("[aria-current=step]").dataset.stage'),'embedding');
+  await change('#speed','4');
+  await click('#play');
+  const speedStart = await evaluate('+document.querySelector("#seek").value');
+  await delay(330);
+  await click('#play');
+  const pausedAt = await evaluate('+document.querySelector("#seek").value');
+  assert.ok(pausedAt > speedStart);
+  await delay(320);
+  assert.equal(await evaluate('+document.querySelector("#seek").value'),pausedAt);
+  await click('#restart');
+  assert.equal(await evaluate('+document.querySelector("#seek").value'),0);
+  await click('#play');
+  await change('#play-mode','token');
+  await change('#prompt','a'.repeat(47),'input');
+  assert.equal(await evaluate('document.querySelector("#run").disabled'),true);
+  await change('#prompt','Sky \ud83c\udf0c','input');
+  await click('#run');
+  await click(byStage('tokens'));
+  assert.ok(await evaluate('Array.from(document.querySelectorAll(".token")).some(node=>node.textContent.startsWith("0xF0"))'));
+  await click('.presets button');
+  await click(byStage('attention'));
+  await click('[data-action="matrix"][data-value="weights"]');
+  await viewport(390,844,true);
+  await evaluate('window.scrollTo(0,0)');
+  assert.equal(await evaluate('document.documentElement.scrollWidth'),390);
+  await snap('attention-390x844.png');
+  assert.deepEqual(errors,[]);
+  console.log('Chromium browser checks passed; five viewport screenshots saved.');
+} finally {
+  await cdp('Browser.close').catch(() => browser.kill());
+}

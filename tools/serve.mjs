@@ -1,0 +1,40 @@
+import {createServer} from 'node:http';
+import {readFile} from 'node:fs/promises';
+
+const assets = new Map([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/index.html', ['index.html', 'text/html; charset=utf-8']],
+  ['/src/style.css', ['src/style.css', 'text/css; charset=utf-8']],
+  ['/src/app.mjs', ['src/app.mjs', 'text/javascript; charset=utf-8']],
+  ['/src/model.mjs', ['src/model.mjs', 'text/javascript; charset=utf-8']],
+  ['/src/readout.json', ['src/readout.json', 'application/json; charset=utf-8']]
+]);
+const root = new URL('../', import.meta.url);
+const headers = {
+  'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
+  'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+};
+const server = createServer(async (request, response) => {
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    response.writeHead(405, {...headers, allow: 'GET, HEAD'}).end();
+    return;
+  }
+  const path = request.url.split('?')[0];
+  const asset = assets.get(path);
+  if (!asset) {
+    response.writeHead(path === '/favicon.ico' ? 204 : 404, headers).end();
+    return;
+  }
+  try {
+    const body = await readFile(new URL(asset[0], root));
+    response.writeHead(200, {...headers, 'content-type': asset[1], 'content-length': body.length});
+    response.end(request.method === 'HEAD' ? undefined : body);
+  } catch {
+    response.writeHead(500, headers).end();
+  }
+});
+const port = Number(process.env.PORT ?? 4173);
+server.listen(port, '127.0.0.1', () => {
+  console.log(`AttnVista · http://127.0.0.1:${server.address().port}`);
+});

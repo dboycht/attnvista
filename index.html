@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0d161b">
+  <title>AttnVista · Transformer 可视化实验台</title>
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="AttnVista 首页"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Attn<span>Vista</span></a>
+    <span class="top-divider"></span><span class="top-label">Transformer 可视化实验台</span>
+    <div class="top-meta"><span class="local"><b></b>本地推理</span><span class="model-badge">AttnVista Tiny</span></div>
+  </header>
+  <div class="shell">
+    <aside class="sidebar" aria-label="模型结构">
+      <div class="rail-title">模型流程 <span>PIPELINE</span></div>
+      <nav id="architecture-nav" aria-label="模型总览"></nav>
+      <nav id="pipeline" aria-label="计算阶段"></nav>
+      <div class="rail-title advanced-title">进阶实验</div>
+      <nav id="experiments" aria-label="进阶实验"></nav>
+      <details class="model-card"><summary><span class="model-icon" aria-hidden="true">⬡</span><span><strong>AttnVista Tiny</strong><small id="model-size">正在载入权重</small></span></summary><p>输出层用自写中英短句训练。其余权重按固定种子初始化，适合观察推理计算。</p><div id="train-stats"></div></details>
+    </aside>
+    <main>
+      <section class="intro" aria-labelledby="page-title">
+        <div><p class="eyebrow"><span></span> INTERACTIVE TRANSFORMER LAB</p><h1 id="page-title">看见模型如何<span>生成下一个词元</span></h1><p class="subtitle">输入一段文字，沿着 Transformer 的计算路径，查看每一步的真实数值。</p></div>
+        <div class="architecture" aria-label="模型结构规格"><div><strong>2</strong><span>Transformer 层</span></div><div><strong>3</strong><span>Attention 头</span></div><div><strong>24</strong><span>向量宽度</span></div></div>
+      </section>
+      <section class="panel composer" aria-labelledby="prompt-title">
+        <div class="panel-heading"><h2 id="prompt-title">输入文本</h2><div class="presets" aria-label="输入示例"><button data-prompt="The sky is" type="button">The sky is</button><button data-prompt="天空是" type="button">天空是</button><button data-prompt="Once upon a time" type="button">Once upon a time</button></div></div>
+        <form id="run-form"><div class="prompt-row"><label class="sr-only" for="prompt">输入文本</label><input id="prompt" value="The sky is" maxlength="256" autocomplete="off" spellcheck="false" aria-describedby="prompt-count prompt-error"><button id="run" class="primary" type="submit"><span aria-hidden="true">▶</span> 运行推理</button></div><p id="prompt-error" role="alert" hidden></p></form>
+        <div class="composer-footer"><span id="prompt-count"></span><span>模型输出基于教学语料</span></div>
+      </section>
+      <section class="panel transport" aria-label="推理播放控制">
+        <div class="transport-controls"><button id="restart" title="重播" aria-label="重播" type="button">↺</button><button id="previous" title="上一步" aria-label="上一步" type="button">‹</button><button id="play" class="play" aria-label="播放" type="button">▶</button><button id="next" title="下一步" aria-label="下一步" type="button">›</button></div>
+        <span class="transport-divider"></span>
+        <label class="timeline"><span id="step-label">生成步</span><input id="seek" aria-label="生成步" type="range" min="0" max="0" value="0"></label>
+        <label class="speed"><span class="sr-only">播放速度</span><select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+        <button id="settings-toggle" aria-controls="settings" aria-expanded="false" type="button">⚙ <span>参数</span></button>
+      </section>
+      <section class="panel settings" id="settings" aria-label="推理参数" hidden>
+        <div class="settings-grid">
+          <label>采样策略<select id="strategy"><option value="sample">随机采样</option><option value="greedy">Greedy</option></select></label>
+          <label>Temperature <output id="temperature-value">0.80</output><input id="temperature" type="range" min="0.1" max="2" step="0.05" value="0.8"></label>
+          <label>Top-k <output id="topK-value">12</output><input id="topK" type="range" min="0" max="40" value="12"></label>
+          <label>Top-p <output id="topP-value">0.92</output><input id="topP" type="range" min="0.1" max="1" step="0.01" value="0.92"></label>
+          <label>生成上限<input id="maxNew" type="number" min="1" max="16" value="12"></label>
+          <label>随机种子<input id="seed" type="number" min="0" max="4294967295" value="42"></label>
+          <label>位置编码<select id="position"><option value="rope">RoPE</option><option value="absolute">绝对位置编码</option><option value="none">关闭</option></select></label>
+          <label>前馈网络<select id="mode"><option value="dense">Dense FFN</option><option value="moe">Top-2 MoE</option></select></label>
+          <label>注意力头消融<select id="ablation"><option value="">关闭</option></select></label>
+          <label class="check"><input id="cache" type="checkbox" checked>启用 KV Cache</label>
+        </div>
+        <p>Top-k 为 0 时保留全部候选。Greedy 直接取最高 Logit。输出层在 RoPE + Dense 配置下训练。</p>
+      </section>
+      <div class="workspace">
+        <section id="visual" class="panel visual" aria-label="计算可视化" aria-busy="true"><p class="loading">正在载入教学权重…</p></section>
+        <aside class="side-panels" aria-label="解释与模型输出">
+          <section id="lesson" class="panel lesson"></section>
+          <section id="generation" class="panel generation"></section>
+        </aside>
+      </div>
+      <footer>ATTNVISTA <span>·</span> 模型计算在浏览器内运行</footer>
+    </main>
+  </div>
+  <script type="module" src="/src/app.mjs"></script>
+</body>
+</html>
