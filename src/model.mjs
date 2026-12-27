@@ -39,7 +39,7 @@ export function tokenizer(chars) {
     }
     return result;
   };
-  return {kind:'characters',encode, decode, label, size: FIRST_CHAR + chars.length};
+  return {kind:'characters',chars:[...chars],encode,decode,label,size:FIRST_CHAR+chars.length};
 }
 
 export function random(seed) {

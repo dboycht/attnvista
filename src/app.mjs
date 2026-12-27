@@ -4,6 +4,7 @@ import {loadCheckpoint, pathScale, pathStatus} from './checkpoint.mjs';
 import {paintTraining, trainingMarkup} from './training-report.mjs';
 import {createTrainingLab, downloadJSON} from './training-lab.mjs';
 import {createBpeLab} from './bpe-lab.mjs';
+import {createBenchmarkLab} from './benchmark-lab.mjs';
 import {MERGE_START} from './bpe.mjs';
 import {collectRouting,createRoutingStats,summarizeRouting} from './moe.mjs';
 import {routingLegend,routingPanel} from './routing-view.mjs';
@@ -29,9 +30,10 @@ stages.compare = ['⇄', 'A/B 对比', '', '', '', '', ''];
 stages.training = ['↗', '训练记录', '', 'Loss 曲线能看出什么？', '训练集衡量模型对已见句子的拟合。验证集用来观察对留出句子的预测，并确定保存哪一轮的权重。', 'loss = −mean(log p[target])', '训练集和验证集在编码前按整句拆分。选择验证损失最低的轮次可以缓解过拟合。验证集已用于选轮，因此没有独立测试集指标。'];
 stages.lab = ['✦', '训练实验室', '', '', '', '', ''];
 stages.bpe = ['▨', 'BPE 分词', '', '', '', '', ''];
+stages.bench = ['◴', '推理效率', '', '', '', '', ''];
 const bpeLesson = ['⌗','Tokenizer','字节合并','BPE 如何切分输入？','给文本做 UTF-8 编码，再依序应用当前模型训练得到的合并表。一个词元可能只包含部分字符的字节。','UTF-8 bytes → learned merges → IDs','每轮在一行内合并。分词表固定于权重检查点，输入提示时不会重新学习合并表。'];
 const flow = ['tokens', 'embedding', 'attention', 'ffn', 'logits', 'sampling'];
-const advanced = ['bpe', 'cache', 'moe', 'position', 'compare', 'training', 'lab'];
+const advanced = ['bpe', 'cache', 'bench', 'moe', 'position', 'compare', 'training', 'lab'];
 let model;
 let trainingMetadata;
 let modelType = 'readout';
@@ -56,6 +58,7 @@ let ablationComparison;
 const comparison = createComparison();
 const trainingLab = createTrainingLab(useCustomCheckpoint);
 const bpeLab = createBpeLab();
+const benchmarkLab = createBenchmarkLab();
 const usesTrainedBackbone = () => modelType !== 'readout';
 
 function nav(items) {
@@ -255,6 +258,7 @@ function showCache() {
   const {keys,values} = trace.layers[layer];
   const reuse = settings.cache && frameIndex > 0;
   return `<div class="stats-grid">${metric(queries,'本步计算的 Query 数')}${metric(pairs,'本步可见词元对 / 头')}${metric(full - pairs,'减少的词元对 / 头')}</div>` +
+    '<div class="section-line controls"><button type="button" data-action="jump" data-value="bench">打开实测效率对比</button></div>' +
     section('缓存与完整重算对比', `<p>${settings.cache ? '缓存已启用' : '缓存已关闭'}</p>`) +
     bars([{name:'当前路径',value:pairs,display:pairs},{name:'完整重算',value:full,display:full}],full) +
     `<p class="checks">本步 Logit 与完整重算的最大差值 ${cacheDelta.toExponential(2)}</p><div class="subsection">${section('K / V 按位置保存',headControls())}<div class="tokens">${trace.ids.map((id,i) => `<button type="button" class="token" data-action="query" data-value="${i}" aria-pressed="${qIndex() === i}">${label(id)}<small>${reuse && i < length-1 ? '复用' : '本步计算'}</small></button>`).join('')}</div></div>` +
@@ -333,7 +337,13 @@ function render({keepFocus = false} = {}) {
     if (button.dataset.stage === stage) button.setAttribute('aria-current','step');
     else button.removeAttribute('aria-current');
   });
-  ui.visual.closest('.workspace').classList.toggle('full-workspace', ['compare','lab','bpe'].includes(stage));
+  ui.visual.closest('.workspace').classList.toggle('full-workspace', ['compare','lab','bpe','bench'].includes(stage));
+  if (stage !== 'bench') benchmarkLab.stopPlayback();
+  if (stage === 'bench') {
+    benchmarkLab.show(ui.visual,{model,title:$('model-name').textContent,settings:{...settings},prompt:activePrompt});
+    updateTransport();
+    return;
+  }
   if (stage !== 'bpe') bpeLab.stop();
   if (stage === 'bpe') {
     bpeLab.show(ui.visual);
