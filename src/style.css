@@ -493,6 +493,8 @@ h3 {
 
 .composer-footer {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
   gap: 6px;
   color: var(--muted);
@@ -1630,6 +1632,22 @@ footer span {
 #guide-open { color: var(--mint-text); padding: 4px 8px; font-size: 11px; white-space: nowrap; }
 #learning-guide { width: min(850px,calc(100% - 28px)); max-height: calc(100dvh - 28px); padding: 16px; color: var(--text); background: #132126; border: 1px solid #36545a; border-radius: 14px; }
 #learning-guide::backdrop { background: #081014c4; }
+#record-dialog { width: min(800px,94vw); max-height: 92dvh; background: #132126; border: 1px solid #36545a; border-radius: 14px; color: var(--text); overflow-wrap: anywhere; }
+#record-dialog::backdrop { background: #081014c4; }
+#record-open { padding: 0 5px; color: var(--mint-text); font-size: 11px; }
+#record-file { width: 100%; margin: 12px 0 5px; font-size: 12px; }
+#record-file::file-selector-button { background: var(--mint); padding: 6px 12px; border-radius: 6px; border: 0; color: #092b22; cursor: pointer; }
+#record-status { color: var(--mint-text); font-size: 11px; margin-bottom: 9px; }
+#record-result { display: grid; grid-template-columns: minmax(0,1fr); gap: 7px; }
+#record-result .token { max-width: 100%; white-space: normal; }
+.record-grid,.record-chart { display: grid; grid-template-columns: repeat(auto-fit,minmax(112px,1fr)); gap: 6px; }
+.record-grid .metric strong { font-size: 15px; }
+.record-chart { grid-template-columns: repeat(auto-fit,minmax(208px,1fr)); }
+.record-chart > div,.record-data { background: #0f1c22; padding: 9px; border-radius: 8px; }
+.record-data { color: #c5bdff; font: 11px/1.6 var(--mono); white-space: pre-wrap; }
+.record-heat { display: flex; align-items: center; font: 10px/1.6 var(--mono); color: var(--muted); }
+.record-heat span { width: 40px; }
+.record-heat i { flex: 1; height: 11px; background: var(--mint); border-right: 1px solid #15252b; }
 .guide-heading { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
 .guide-heading h2 { font-size: clamp(19px,3vw,27px); }
 .guide-heading p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }

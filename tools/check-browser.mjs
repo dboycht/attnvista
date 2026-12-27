@@ -84,7 +84,8 @@ try {
       try {
         return JSON.parse(await readFile(new URL(filename,downloads),'utf8'));
       } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
+        // Edge can expose an empty download before it finishes writing the JSON.
+        if (error.code !== 'ENOENT' && !(error instanceof SyntaxError && attempts<49)) throw error;
         await delay(100);
       }
     }
@@ -261,6 +262,8 @@ try {
   assert.equal(await evaluate('document.querySelector(\'.compare-config.a [name="mode"]\').value'),'moe');
   await click('#next');
   assert.match(await text('[data-pair-output="prefix"]'),/12/);
+  const changedPair = await download('attnvista-compare-step-2.json');
+  assert.ok(changedPair.comparison.result.totalVariation>0);
   await click('#previous');
   await click(byStage('attention'));
   await viewport(390,844,true);
@@ -572,6 +575,44 @@ try {
   assert.equal(await evaluate('document.querySelector("#prompt").value'),'Draft stays here');
   assert.equal(await evaluate('document.querySelector("#play-mode").value'),'flow');
   assert.equal(await evaluate('document.querySelector("#model-select").value'),guideModel);
+  await click('#record-open');
+  const recordRoot = (await command('DOM.getDocument')).root;
+  const recordInput = await command('DOM.querySelector',{nodeId:recordRoot.nodeId,selector:'#record-file'});
+  async function openRecord(name) {
+    await command('DOM.setFileInputFiles',{nodeId:recordInput.nodeId,files:[fileURLToPath(new URL(name,downloads))]});
+    await until(`document.querySelector("#record-status").textContent.includes(${JSON.stringify(name)})`,'record not loaded: '+name);
+  }
+  await openRecord('attnvista-attention-step-1.json');
+  assert.equal(await evaluate('document.querySelectorAll("#record-result .token").length'),11);
+  await openRecord('attnvista-custom-attention-step-1.json');
+  assert.match(await text('#record-result'),/custom/);
+  await openRecord('attnvista-compare-step-2.json');
+  assert.ok((await text('#record-result')).includes(changedPair.comparison.result.maxLogitDelta.toFixed(5)));
+  assert.equal(await evaluate('document.querySelectorAll(".record-heat").length'),18);
+  await click('#record-result .token:nth-child(4)');
+  assert.equal(await evaluate('document.querySelectorAll(".record-heat:first-of-type i").length'),12);
+  await snap('record-1440x960.png');
+  await viewport(390,844,true);
+  await openRecord('attnvista-quant-step-1.json');
+  assert.match(await text('#record-result'),/INT4/);
+  assert.equal(await evaluate('document.querySelector("#record-dialog").scrollWidth === document.querySelector("#record-dialog").clientWidth'),true);
+  await snap('record-390x844.png');
+  const savedRecord = await text('#record-result');
+  await command('DOM.setFileInputFiles',{nodeId:recordInput.nodeId,files:[fileURLToPath(new URL(checkpointFilename,downloads))]});
+  await until('document.querySelector("#record-status").dataset.state==="error"','checkpoint not rejected');
+  await evaluate(`(() => {
+    const input = document.querySelector("#record-file");
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(16*1024*1024+1)],"large.json"));
+    input.files = data.files;
+    input.dispatchEvent(new Event("change"));
+  })()`);
+  await until('document.querySelector("#record-status").textContent.includes("16 MiB")','oversize file not rejected');
+  assert.equal(await text('#record-result'),savedRecord);
+  await click('#record-close');
+  assert.equal(await evaluate('document.querySelector("#prompt").value'),'Draft stays here');
+  assert.equal(await evaluate('document.querySelector("#model-select").value'),guideModel);
+  assert.equal(await evaluate('document.querySelector("[aria-current=step]").dataset.stage'),'moe');
   await command('Page.reload');
   await until('Boolean(document.querySelector(".matrix"))','page did not reload after guide test');
   await viewport(390,844,true);
@@ -583,7 +624,7 @@ try {
   await click('[data-guide-target="bench"]');
   assert.equal(await evaluate('document.querySelector("[aria-current=step]").dataset.stage'),'bench');
   assert.deepEqual(errors,[]);
-  console.log('Chromium browser checks passed; twenty-four viewport screenshots saved.');
+  console.log('Chromium browser checks passed; twenty-six viewport screenshots saved.');
 } finally {
   await cdp('Browser.close').catch(() => browser.kill());
 }

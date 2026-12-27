@@ -31,7 +31,7 @@
       <section class="panel composer" aria-labelledby="prompt-title">
         <div class="panel-heading"><h2 id="prompt-title">输入文本</h2><div class="presets" aria-label="输入示例"><button data-prompt="The sky is" type="button">The sky is</button><button data-prompt="天空是" type="button">天空是</button><button data-prompt="Once upon a time" type="button">Once upon a time</button></div></div>
         <form id="run-form"><div class="prompt-row"><label class="sr-only" for="prompt">输入文本</label><input id="prompt" value="The sky is" maxlength="256" autocomplete="off" spellcheck="false" aria-describedby="prompt-count prompt-error"><button id="run" class="primary" type="submit"><span aria-hidden="true">▶</span> 运行推理</button></div><p id="prompt-error" role="alert" hidden></p></form>
-        <div class="composer-footer"><span id="prompt-count"></span><span>模型输出基于教学语料</span></div>
+        <div class="composer-footer"><span id="prompt-count"></span><span>模型输出基于教学语料</span><button id="record-open" type="button" aria-haspopup="dialog">打开实验记录 ↗</button></div>
       </section>
       <section class="panel transport" aria-label="推理播放控制">
         <div class="transport-controls"><button id="restart" title="重播" aria-label="重播" type="button">↺</button><button id="previous" title="上一步" aria-label="上一步" type="button">‹</button><button id="play" class="play" aria-label="播放" type="button">▶</button><button id="next" title="下一步" aria-label="下一步" type="button">›</button></div>
@@ -80,6 +80,13 @@
       <section class="guide-task"><h3><span>07</span> 看一个词元走哪两个专家</h3><p>若当前为 Dense，点击启用 MoE。挑一个词元，找出选中的两个专家和混合权重，再读「已训练」或「初始化权重」提示。</p><div><button data-guide-target="moe" type="button">打开 MoE 路由 ↗</button><label><input data-guide-done="moe" type="checkbox">完成</label></div></section>
     </div>
   </dialog>
+  <dialog id="record-dialog" aria-labelledby="record-title">
+    <div class="guide-heading"><div><h2 id="record-title">实验记录 · 只读</h2><p>选择「↓ JSON」保存的单步记录，最大 16 MiB。仅在本机检查结构和部分数值。权重信息来自文件，未验证来源或恢复模型。</p></div><button id="record-close" type="button" aria-label="关闭实验记录">×</button></div>
+    <input type="file" id="record-file" accept=".json,application/json" aria-label="选择实验 JSON">
+    <p id="record-status" role="status"></p>
+    <div id="record-result"></div>
+  </dialog>
+  <script type="module" src="/src/record-view.mjs"></script>
   <script type="module" src="/src/app.mjs"></script>
 </body>
 </html>
