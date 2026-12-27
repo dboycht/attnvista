@@ -507,8 +507,39 @@ try {
   await evaluate('document.querySelector("#bench-chart").scrollIntoView({block:"center"})');
   assert.equal(await evaluate('document.documentElement.scrollWidth'),390);
   await snap('benchmark-390x844.png');
+  await viewport(1440,960);
+  await evaluate('document.querySelectorAll("[data-guide-done]:checked").forEach(check => check.click())');
+  await change('#prompt','Draft stays here','input');
+  await change('#play-mode','flow');
+  const guideModel = await evaluate('document.querySelector("#model-select").value');
+  await click('#guide-open');
+  assert.equal(await evaluate('document.querySelector("#learning-guide").open'),true);
+  assert.equal(await text('#guide-count'),'\u5df2\u52fe\u9009 0 / 7');
+  await click('[data-guide-done="tokens"]');
+  assert.equal(await text('#guide-count'),'\u5df2\u52fe\u9009 1 / 7');
+  await snap('learning-guide-1440x960.png');
+  await click('[data-guide-target="tokens"]');
+  for (const target of ['attention','compare','bench','bpe','lab','moe']) {
+    await click('#guide-open');
+    await click(`[data-guide-target="${target}"]`);
+    assert.equal(await evaluate('document.querySelector("[aria-current=step]").dataset.stage'),target);
+    assert.equal(await evaluate('document.querySelector("#learning-guide").open'),false);
+  }
+  assert.equal(await evaluate('document.querySelector("#prompt").value'),'Draft stays here');
+  assert.equal(await evaluate('document.querySelector("#play-mode").value'),'flow');
+  assert.equal(await evaluate('document.querySelector("#model-select").value'),guideModel);
+  await command('Page.reload');
+  await until('Boolean(document.querySelector(".matrix"))','page did not reload after guide test');
+  await viewport(390,844,true);
+  await click('#guide-open');
+  assert.equal(await text('#guide-count'),'\u5df2\u52fe\u9009 1 / 7');
+  assert.equal(await evaluate('document.documentElement.scrollWidth'),390);
+  assert.equal(await evaluate('document.querySelector("#learning-guide").scrollWidth === document.querySelector("#learning-guide").clientWidth'),true);
+  await snap('learning-guide-390x844.png');
+  await click('[data-guide-target="bench"]');
+  assert.equal(await evaluate('document.querySelector("[aria-current=step]").dataset.stage'),'bench');
   assert.deepEqual(errors,[]);
-  console.log('Chromium browser checks passed; twenty viewport screenshots saved.');
+  console.log('Chromium browser checks passed; twenty-two viewport screenshots saved.');
 } finally {
   await cdp('Browser.close').catch(() => browser.kill());
 }

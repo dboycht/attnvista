@@ -1592,3 +1592,27 @@ footer span {
 .bench-key span:nth-child(2)::before { background: #c5bdff; }
 @media(max-width:760px) { .bench-columns { grid-template-columns: minmax(0,1fr); } }
 .bench-columns > section { align-content: start; }
+
+#guide-open { color: var(--mint-text); padding: 4px 8px; font-size: 11px; white-space: nowrap; }
+#learning-guide { width: min(850px,calc(100% - 28px)); max-height: calc(100dvh - 28px); padding: 16px; color: var(--text); background: #132126; border: 1px solid #36545a; border-radius: 14px; }
+#learning-guide::backdrop { background: #081014c4; }
+.guide-heading { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
+.guide-heading h2 { font-size: clamp(19px,3vw,27px); }
+.guide-heading p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+#guide-close { min-width: 28px; height: 28px; font-size: 17px; line-height: 1; }
+.guide-progress { display: flex; align-items: center; gap: 9px; margin: 11px 0; color: var(--mint-text); font-size: 11px; }
+.guide-progress progress { flex: 1; min-width: 0; accent-color: var(--mint); height: 7px; }
+.guide-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; }
+.guide-task { display: grid; gap: 6px; padding: 9px; border: 1px solid var(--stroke); border-radius: 8px; background: #102126; }
+.guide-task:has(input:checked) { border-color: #417569; }
+.guide-task h3 span { color: var(--mint-text); font: 11px var(--mono); margin-right: 4px; }
+.guide-task p, .guide-task label { font-size: 11px; color: var(--muted); }
+.guide-task > div { display: flex; align-items: end; justify-content: space-between; gap: 4px; }
+.guide-task button { padding: 3px 5px; color: var(--mint-text); font-size: 11px; }
+.guide-task label { display: flex; gap: 3px; align-items: center; white-space: nowrap; }
+@media(max-width:650px) {
+  .top-meta .local { display: none; }
+  .model-picker select { max-width: 114px; }
+  #learning-guide { padding: 10px; }
+  .guide-grid { grid-template-columns: minmax(0,1fr); }
+}

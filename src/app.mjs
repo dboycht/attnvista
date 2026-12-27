@@ -33,6 +33,7 @@ stages.bpe = ['▨', 'BPE 分词', '', '', '', '', ''];
 stages.bench = ['◴', '推理效率', '', '', '', '', ''];
 const bpeLesson = ['⌗','Tokenizer','字节合并','BPE 如何切分输入？','给文本做 UTF-8 编码，再依序应用当前模型训练得到的合并表。一个词元可能只包含部分字符的字节。','UTF-8 bytes → learned merges → IDs','每轮在一行内合并。分词表固定于权重检查点，输入提示时不会重新学习合并表。'];
 const flow = ['tokens', 'embedding', 'attention', 'ffn', 'logits', 'sampling'];
+const flowPlayback = () => $('play-mode').value === 'flow' && flow.includes(stage);
 const advanced = ['bpe', 'cache', 'bench', 'moe', 'position', 'compare', 'training', 'lab'];
 let model;
 let trainingMetadata;
@@ -377,7 +378,7 @@ function render({keepFocus = false} = {}) {
     ui.lesson.dataset.stage = lessonKey;
   }
   const prior = frames.slice(0,frameIndex).map(({choice}) => choice.id);
-  const showingChoice = $('play-mode').value !== 'flow' || stage === 'sampling';
+  const showingChoice = !flowPlayback() || stage === 'sampling';
   const generated = [...prior,...(showingChoice ? [current.choice.id] : [])];
   const leading = current.ranked.slice(0,4);
   ui.generation.innerHTML = `<div class="section-line"><h2>生成结果</h2><span class="stage-tag">${frameIndex+1} / ${frames.length}</span></div><div class="output-text"><span>${escape(activePrompt)}</span><strong>${escape(model.tokens.decode(generated))}</strong>${showingChoice && current.choice.id === EOS ? '<strong> ⟨EOS⟩</strong>' : '<i aria-hidden="true"></i>'}</div>` +
@@ -386,7 +387,7 @@ function render({keepFocus = false} = {}) {
 }
 
 function updateTransport() {
-  const inFlow = $('play-mode').value === 'flow';
+  const inFlow = flowPlayback();
   const stageIndex = Math.max(0,flow.indexOf(stage));
   const cursor = inFlow ? frameIndex * flow.length + stageIndex : frameIndex;
   const last = inFlow ? frames.length * flow.length - 1 : frames.length - 1;
@@ -404,7 +405,7 @@ function updateTransport() {
 
 function seek(cursor) {
   if (!frames.length) return;
-  if ($('play-mode').value === 'flow') {
+  if (flowPlayback()) {
     const next = Math.max(0,Math.min(frames.length * flow.length-1,cursor));
     frameIndex = Math.floor(next / flow.length);
     stage = flow[next % flow.length];
@@ -456,6 +457,46 @@ for (const id of ['architecture-nav','pipeline','experiments']) $(id).addEventLi
   stage = nextStage;
   render();
 });
+
+const guide = $('learning-guide');
+const taskChecks = Array.from(guide.querySelectorAll('[data-guide-done]'));
+for (const check of taskChecks) {
+  const title = check.closest('section').querySelector('h3').textContent.trim().slice(3);
+  check.setAttribute('aria-label',`标记「${title}」完成`);
+}
+const progressKey = 'attnvista-learning-progress-v1';
+try {
+  const stored = JSON.parse(localStorage.getItem(progressKey) ?? '[]');
+  if (Array.isArray(stored)) for (const check of taskChecks) check.checked = stored.includes(check.dataset.guideDone);
+} catch { /* Private storage can be unavailable. */ }
+
+function updateGuideProgress() {
+  const checked = taskChecks.filter((check) => check.checked).map((check) => check.dataset.guideDone);
+  $('guide-count').textContent = `已勾选 ${checked.length} / ${taskChecks.length}`;
+  $('guide-progress').value = checked.length;
+  return checked;
+}
+$('guide-open').addEventListener('click',() => {
+  updateGuideProgress();
+  guide.showModal();
+});
+$('guide-close').addEventListener('click',() => guide.close());
+guide.addEventListener('change',(event) => {
+  if (!taskChecks.includes(event.target)) return;
+  const checked = updateGuideProgress();
+  try { localStorage.setItem(progressKey,JSON.stringify(checked)); } catch { /* Keep the current session's checks. */ }
+});
+guide.addEventListener('click',(event) => {
+  const target = event.target.closest('[data-guide-target]')?.dataset.guideTarget;
+  if (!target || !model) return;
+  guide.close();
+  stop();
+  stage = target;
+  render();
+  ui.visual.tabIndex = -1;
+  ui.visual.focus();
+});
+
 ui.visual.addEventListener('toggle', (event) => {
   if (event.target.id === 'qkv-detail' && event.target.isConnected) detailed = event.target.open;
 }, true);

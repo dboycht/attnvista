@@ -11,7 +11,7 @@
   <header class="topbar">
     <a class="brand" href="/" aria-label="AttnVista 首页"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Attn<span>Vista</span></a>
     <span class="top-divider"></span><span class="top-label">Transformer 可视化实验台</span>
-    <div class="top-meta"><span class="local"><b></b>本地推理</span><label class="model-picker"><span class="sr-only">教学模型权重</span><select id="model-select" disabled><option value="readout">Tiny · 输出层训练</option><option value="dense">Tiny · 端到端训练</option></select></label></div>
+    <div class="top-meta"><button id="guide-open" type="button" aria-haspopup="dialog">学习路线</button><span class="local"><b></b>本地推理</span><label class="model-picker"><span class="sr-only">教学模型权重</span><select id="model-select" disabled><option value="readout">Tiny · 输出层训练</option><option value="dense">Tiny · 端到端训练</option></select></label></div>
   </header>
   <div class="shell">
     <aside class="sidebar" aria-label="模型结构">
@@ -67,6 +67,19 @@
       <footer>ATTNVISTA <span>·</span> 模型计算在浏览器内运行</footer>
     </main>
   </div>
+  <dialog id="learning-guide" aria-labelledby="guide-title">
+    <div class="guide-heading"><div><h2 id="guide-title">跟着词元走一遍</h2><p>挑一个任务开始。看完真实数据，再勾选完成。</p></div><button id="guide-close" type="button" aria-label="关闭学习路线" autofocus>×</button></div>
+    <div class="guide-progress"><span id="guide-count" aria-live="polite">已勾选 0 / 7</span><progress id="guide-progress" value="0" max="7" aria-label="已勾选任务数"></progress></div>
+    <div class="guide-grid">
+      <section class="guide-task"><h3><span>01</span> 把文字拆成词元</h3><p>用上方文本框运行自己的一句话，试试加一个 Emoji。点词元查看真实 ID，观察同一个字符是否拆成了多个字节。</p><div><button data-guide-target="tokens" type="button">打开 Tokenizer ↗</button><label><input data-guide-done="tokens" type="checkbox">完成</label></div></section>
+      <section class="guide-task"><h3><span>02</span> 找出模型看不到的位置</h3><p>点热图中一个斜纹格和一个有颜色的格。比较权重，再切换一个 Attention 头看看模型关注的位置有没有变化。</p><div><button data-guide-target="attention" type="button">打开 Attention ↗</button><label><input data-guide-done="attention" type="checkbox">完成</label></div></section>
+      <section class="guide-task"><h3><span>03</span> 对照两种选词方式</h3><p>点击「复制 A → B」，再只给 B 调高 Temperature 或改成 Greedy。对照概率变化，并检查 Δ Logit 是否仍为零。</p><div><button data-guide-target="compare" type="button">打开 A/B 对比 ↗</button><label><input data-guide-done="compare" type="checkbox">完成</label></div></section>
+      <section class="guide-task"><h3><span>04</span> 看缓存省掉哪一步</h3><p>点击「运行实测」，用回放从 Prefill 走到 Decode。对照两路的注意力点积次数和 Logit 差。</p><div><button data-guide-target="bench" type="button">打开推理效率 ↗</button><label><input data-guide-done="bench" type="checkbox">完成</label></div></section>
+      <section class="guide-task"><h3><span>05</span> 把常见字节对合起来</h3><p>在 BPE 页点「下一步」，看词表多了哪个 ID。再点「上一步」，观察同一段文字的分词预览如何还原。</p><div><button data-guide-target="bpe" type="button">打开 BPE 分词 ↗</button><label><input data-guide-done="bpe" type="checkbox">完成</label></div></section>
+      <section class="guide-task"><h3><span>06</span> 训练一次小模型</h3><p>选择用自己的短句或点击填入样例。设置少量轮次并开始训练，比较训练与验证损失，再决定是否载入一个检查点。</p><div><button data-guide-target="lab" type="button">打开训练实验室 ↗</button><label><input data-guide-done="lab" type="checkbox">完成</label></div></section>
+      <section class="guide-task"><h3><span>07</span> 看一个词元走哪两个专家</h3><p>若当前为 Dense，点击启用 MoE。挑一个词元，找出选中的两个专家和混合权重，再读「已训练」或「初始化权重」提示。</p><div><button data-guide-target="moe" type="button">打开 MoE 路由 ↗</button><label><input data-guide-done="moe" type="checkbox">完成</label></div></section>
+    </div>
+  </dialog>
   <script type="module" src="/src/app.mjs"></script>
 </body>
 </html>
