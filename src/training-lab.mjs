@@ -1,4 +1,5 @@
-import {JOB_DEFAULTS, JOB_LIMITS} from './training-job.mjs';
+import {JOB_DEFAULTS, JOB_LIMITS, TOKENIZER_DEFAULTS} from './training-job.mjs';
+import {BPE_LIMITS, MERGE_START} from './bpe.mjs';
 import {paintTraining} from './training-report.mjs';
 
 const DEMO = [
@@ -36,6 +37,9 @@ function layout() {
       <textarea id="lab-corpus" maxlength="${JOB_LIMITS.characters}" rows="8" placeholder="每行输入一句话" spellcheck="false" required></textarea>
       <p class="caption" id="lab-corpus-count"></p>
       <div class="lab-settings">${numberField('seed','初始化 / 划分种子',0,4294967295)}${numberField('learningRate','学习率',0.0001,JOB_LIMITS.learningRate,0.0001)}${numberField('epochs','训练轮次',1,JOB_LIMITS.epochs)}${numberField('batchSize','每批句数',1,JOB_LIMITS.batch)}${numberField('validationPercent','验证比例 %',10,40)}</div>
+      <div class="lab-settings"><label>分词方式<select name="tokenizerKind"><option value="characters">字符回退</option><option value="byte-bpe">Byte-level BPE</option></select></label>
+      <div id="lab-bpe-options" class="lab-settings" hidden>${numberField('bpeMerges','BPE 合并轮数',0,BPE_LIMITS.merges)}${numberField('bpeBudget','BPE 词表预算',MERGE_START,MERGE_START+BPE_LIMITS.merges)}${numberField('bpeMinFrequency','BPE 最小频次',1,BPE_LIMITS.minFrequency)}</div></div>
+      <p id="lab-bpe-note" class="caption" hidden>BPE 合并表仅用训练集拟合。验证文本使用同一合并表编码。</p>
       <div class="lab-buttons"><button class="primary" id="lab-start" type="submit">▶ 开始训练</button><button type="button" data-train="pause" id="lab-pause">暂停</button><button type="button" data-train="stop" id="lab-stop">停止</button></div>
       <details id="lab-split" hidden><summary>查看本次训练 / 验证划分</summary><div class="lab-split"><div><h3>训练</h3><pre id="lab-train-lines"></pre></div><div><h3>验证</h3><pre id="lab-validation-lines"></pre></div></div></details>
     </form>
@@ -63,7 +67,7 @@ export function createTrainingLab(onUse) {
   let worker;
   let state = 'idle';
   let corpus = DEMO;
-  let settings = {...JOB_DEFAULTS};
+  let settings = {...JOB_DEFAULTS,...TOKENIZER_DEFAULTS};
   let jobSettings = settings;
   let history = [];
   let report,scale,split,progress;
@@ -102,7 +106,11 @@ export function createTrainingLab(onUse) {
     const saved = best();
     find('lab-state').textContent = statusLabels[state];
     find('lab-state').dataset.state = state;
-    for (const input of find('lab-form').querySelectorAll('input,textarea,[data-train="demo"]')) input.disabled = busy;
+    for (const input of find('lab-form').querySelectorAll('input,textarea,select,[data-train="demo"]')) input.disabled = busy;
+    const bpe = settings.tokenizerKind === 'byte-bpe';
+    find('lab-bpe-options').hidden = !bpe;
+    find('lab-bpe-note').hidden = !bpe;
+    for (const field of find('lab-bpe-options').querySelectorAll('input')) field.disabled = busy || !bpe;
     find('lab-start').disabled = busy;
     const toggle = find('lab-pause');
     toggle.disabled = !['running','paused'].includes(state);
@@ -174,7 +182,10 @@ export function createTrainingLab(onUse) {
     if (event.target.id !== 'lab-form') return;
     event.preventDefault();
     if (locked.has(state)) return;
-    settings = Object.fromEntries(Object.keys(JOB_DEFAULTS).map((key) => [key,event.target.elements[key].valueAsNumber]));
+    settings = Object.fromEntries(Object.keys(settings).map((key) => {
+      const control = event.target.elements[key];
+      return [key,key === 'tokenizerKind' ? control.value : control.valueAsNumber];
+    }));
     jobSettings = {...settings};
     worker?.terminate();
     history = [];
@@ -259,6 +270,11 @@ export function createTrainingLab(onUse) {
         }
       });
       root.addEventListener('change',(event) => {
+        if (event.target.name === 'tokenizerKind' && event.target.form?.id === 'lab-form') {
+          settings.tokenizerKind = event.target.value;
+          draw();
+          return;
+        }
         if (event.target.id === 'lab-import') {
           const file = event.target.files[0];
           event.target.value = '';

@@ -1,14 +1,15 @@
 import {BACKBONE_SEED, CONFIG, createModel} from './model.mjs';
 
 export const CHECKPOINT_VERSION = 1;
+export const BPE_CHECKPOINT_VERSION = 2;
 export const ARCHITECTURE_ID = 'attnvista-dense-rope-24x2';
 
 function affine() {
   return {gain:Array(CONFIG.width).fill(1), bias:Array(CONFIG.width).fill(0)};
 }
 
-export function createTrainableModel(chars, initializationSeed = BACKBONE_SEED) {
-  const model = createModel(chars,undefined,initializationSeed);
+export function createTrainableModel(vocabularySpec, initializationSeed = BACKBONE_SEED) {
+  const model = createModel(vocabularySpec,undefined,initializationSeed);
   for (const block of model.blocks) {
     block.normAttention = affine();
     block.normFfn = affine();
@@ -62,17 +63,24 @@ export function validateReport(report) {
 }
 
 export function loadCheckpoint(payload) {
-  if (payload?.schemaVersion !== CHECKPOINT_VERSION || payload.architecture !== ARCHITECTURE_ID ||
+  if (![CHECKPOINT_VERSION,BPE_CHECKPOINT_VERSION].includes(payload?.schemaVersion) || payload.architecture !== ARCHITECTURE_ID ||
       !Number.isInteger(payload.initializationSeed) || payload.initializationSeed < 0 || payload.initializationSeed > 4294967295) {
     throw new TypeError('Unsupported AttnVista checkpoint');
   }
-  const chars = payload.chars;
-  if (!Array.isArray(chars) || !chars.length || chars.length > 2048 || new Set(chars).size !== chars.length ||
-      !chars.every((char) => typeof char === 'string' && Array.from(char).length === 1)) {
-    throw new TypeError('Invalid checkpoint vocabulary');
+  let spec;
+  if (payload.schemaVersion === CHECKPOINT_VERSION) {
+    const chars = payload.chars;
+    if (!Array.isArray(chars) || !chars.length || chars.length > 2048 || new Set(chars).size !== chars.length ||
+        !chars.every((char) => typeof char === 'string' && Array.from(char).length === 1)) {
+      throw new TypeError('Invalid checkpoint vocabulary');
+    }
+    spec = chars;
+  } else {
+    if (payload.tokenizer?.kind !== 'byte-bpe') throw new TypeError('Invalid checkpoint tokenizer');
+    spec = payload.tokenizer;
   }
   validateReport(payload.report);
-  const model = createTrainableModel(chars);
+  const model = createTrainableModel(spec,payload.initializationSeed);
   assignTensor(denseParameters(model),payload.parameters,'parameters');
   return {model,report:payload.report};
 }

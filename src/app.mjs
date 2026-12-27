@@ -1,8 +1,10 @@
 import {BACKBONE_SEED, BOS, EOS, CONFIG, createModel, forward, generate, serializeExperiment, softmax} from './model.mjs';
 import {createComparison} from './compare.mjs';
-import {ARCHITECTURE_ID, CHECKPOINT_VERSION, loadCheckpoint, parameterCount, denseParameters} from './checkpoint.mjs';
+import {ARCHITECTURE_ID, loadCheckpoint, parameterCount, denseParameters} from './checkpoint.mjs';
 import {paintTraining, trainingMarkup} from './training-report.mjs';
 import {createTrainingLab, downloadJSON} from './training-lab.mjs';
+import {createBpeLab} from './bpe-lab.mjs';
+import {MERGE_START} from './bpe.mjs';
 
 const $ = (id) => document.getElementById(id);
 const ui = {visual: $('visual'), lesson: $('lesson'), generation: $('generation'), prompt: $('prompt')};
@@ -24,8 +26,10 @@ const stages = {
 stages.compare = ['⇄', 'A/B 对比', '', '', '', '', ''];
 stages.training = ['↗', '训练记录', '', 'Loss 曲线能看出什么？', '训练集衡量模型对已见句子的拟合。验证集用来观察对留出句子的预测，并确定保存哪一轮的权重。', 'loss = −mean(log p[target])', '训练集和验证集在编码前按整句拆分。选择验证损失最低的轮次可以缓解过拟合。验证集已用于选轮，因此没有独立测试集指标。'];
 stages.lab = ['✦', '训练实验室', '', '', '', '', ''];
+stages.bpe = ['▨', 'BPE 分词', '', '', '', '', ''];
+const bpeLesson = ['⌗','Tokenizer','字节合并','BPE 如何切分输入？','给文本做 UTF-8 编码，再依序应用当前模型训练得到的合并表。一个词元可能只包含部分字符的字节。','UTF-8 bytes → learned merges → IDs','每轮在一行内合并。分词表固定于权重检查点，输入提示时不会重新学习合并表。'];
 const flow = ['tokens', 'embedding', 'attention', 'ffn', 'logits', 'sampling'];
-const advanced = ['cache', 'moe', 'position', 'compare', 'training', 'lab'];
+const advanced = ['bpe', 'cache', 'moe', 'position', 'compare', 'training', 'lab'];
 let model;
 let trainingMetadata;
 let modelType = 'readout';
@@ -49,6 +53,7 @@ let cacheDelta;
 let ablationComparison;
 const comparison = createComparison();
 const trainingLab = createTrainingLab(useCustomCheckpoint);
+const bpeLab = createBpeLab();
 const usesDenseWeights = () => modelType !== 'readout';
 
 function nav(items) {
@@ -147,9 +152,12 @@ function showTokens() {
   const {ids} = frame().trace;
   const index = qIndex();
   const id = ids[index];
-  const kind = id === BOS ? '序列起始' : id === EOS ? '序列结束' : id < 258 ? 'UTF-8 字节' : '词表字符';
+  const bpe = model.tokens.kind === 'byte-bpe';
+  const kind = id === BOS ? '序列起始' : id === EOS ? '序列结束' : id < MERGE_START ? 'UTF-8 字节' : bpe ? 'BPE 合并词元' : '词表字符';
+  const bytes = bpe && id > EOS ? ` · ${model.tokens.describe(id).hex}` : '';
   return section('词元序列', `<p>${ids.length} 个位置 · 窗口 ${CONFIG.context}</p>`) + tokenButtons() +
-    inspector(`<strong>位置 ${index}</strong><b>${label(id)}</b><span>ID ${id} · ${kind}</span>`) +
+    inspector(`<strong>位置 ${index}</strong><b>${label(id)}</b><span>ID ${id} · ${kind}${bytes}</span>`) +
+    '<div class="subsection controls"><button type="button" data-action="jump" data-value="bpe">打开 BPE 分词实验</button></div>' +
     `<div class="subsection">${section('输入与已生成内容')}<div class="output-text">${escape(model.tokens.decode(ids)) || '∅'}</div></div>`;
 }
 
@@ -309,12 +317,20 @@ function render({keepFocus = false} = {}) {
   const oldMatrix = keepFocus && ui.visual.querySelector('.matrix-scroll');
   const scroll = oldMatrix ? [oldMatrix.scrollLeft, oldMatrix.scrollTop] : null;
   const current = frame();
-  const [icon, title, subtitle, lessonTitle, explanation, formula, further] = stages[stage];
+  const showingBpeTokens = stage === 'tokens' && model.tokens.kind === 'byte-bpe';
+  const lessonKey = showingBpeTokens ? 'tokens-bpe' : stage;
+  const [icon, title, subtitle, lessonTitle, explanation, formula, further] = showingBpeTokens ? bpeLesson : stages[stage];
   document.querySelectorAll('[data-stage]').forEach((button) => {
     if (button.dataset.stage === stage) button.setAttribute('aria-current','step');
     else button.removeAttribute('aria-current');
   });
-  ui.visual.closest('.workspace').classList.toggle('full-workspace', ['compare','lab'].includes(stage));
+  ui.visual.closest('.workspace').classList.toggle('full-workspace', ['compare','lab','bpe'].includes(stage));
+  if (stage !== 'bpe') bpeLab.stop();
+  if (stage === 'bpe') {
+    bpeLab.show(ui.visual);
+    updateTransport();
+    return;
+  }
   if (stage === 'compare') {
     comparison.show(ui.visual, model, current.trace.ids, settings);
     updateTransport();
@@ -337,9 +353,9 @@ function render({keepFocus = false} = {}) {
   }
   if (stage === 'training' && usesDenseWeights()) drawTraining(selectedEpoch);
   const detailOpen = ui.lesson.querySelector('details')?.open;
-  if (ui.lesson.dataset.stage !== stage) {
+  if (ui.lesson.dataset.stage !== lessonKey) {
     ui.lesson.innerHTML = `<div class="lesson-title"><span class="lesson-icon" aria-hidden="true">${icon}</span><h2>${lessonTitle}</h2></div><p>${explanation}</p><div class="equation">${formula}</div><details ${detailOpen ? 'open' : ''}><summary>深入查看</summary><p>${further}</p></details>`;
-    ui.lesson.dataset.stage = stage;
+    ui.lesson.dataset.stage = lessonKey;
   }
   const prior = frames.slice(0,frameIndex).map(({choice}) => choice.id);
   const showingChoice = $('play-mode').value !== 'flow' || stage === 'sampling';
@@ -448,6 +464,7 @@ ui.visual.addEventListener('click', (event) => {
     case 'jump': {
       const [target, index] = value.split(':');
       stage = target;
+      if (!flow.includes(target)) $('play-mode').value = 'token';
       if (index !== undefined) layer = +index;
       render();
       ui.visual.tabIndex = -1;
@@ -508,8 +525,9 @@ $('export-experiment').addEventListener('click', () => {
   const record = {
     model: {
       name:'AttnVista Tiny', variant:modelType, configuration:CONFIG, parameterCount:model.size, vocabularySize:model.tokens.size,
+      tokenizer:model.tokens.kind === 'byte-bpe' ? {kind:model.tokens.kind,merges:model.tokens.merges} : {kind:model.tokens.kind},
       weights:usesDenseWeights() ?
-        {backbone:'end-to-end trained dense path', initializationSeed:modelLibrary.get(modelType).initializationSeed, checkpointVersion:CHECKPOINT_VERSION, architecture:ARCHITECTURE_ID,
+        {backbone:'end-to-end trained dense path', initializationSeed:modelLibrary.get(modelType).initializationSeed, checkpointVersion:modelLibrary.get(modelType).checkpointVersion, architecture:ARCHITECTURE_ID,
           trainedParameters:model.trainedParameters, training:trainingMetadata} :
         {backbone:'seeded initialization', backboneSeed:BACKBONE_SEED, readout:'trained output projection and bias', training:trainingMetadata}
     },
@@ -563,7 +581,7 @@ function activateModel(type, entry) {
 function prepareCheckpoint(payload) {
   const {model:next,report} = loadCheckpoint(payload);
   next.trainedParameters = parameterCount(denseParameters(next));
-  return {model:next,report,initializationSeed:payload.initializationSeed};
+  return {model:next,report,initializationSeed:payload.initializationSeed,checkpointVersion:payload.schemaVersion};
 }
 
 function useCustomCheckpoint(payload) {

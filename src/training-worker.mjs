@@ -1,4 +1,4 @@
-import {ARCHITECTURE_ID, CHECKPOINT_VERSION} from './checkpoint.mjs';
+import {ARCHITECTURE_ID, CHECKPOINT_VERSION, BPE_CHECKPOINT_VERSION} from './checkpoint.mjs';
 import {prepareJob} from './training-job.mjs';
 import {denseTrainingSteps} from '../tools/dense-training.mjs';
 
@@ -72,8 +72,9 @@ self.addEventListener('message',({data}) => {
       const {epoch,purpose} = data;
       const parameters = checkpoints.get(epoch);
       if (!parameters) throw new Error('这一轮没有可用的已训练权重。');
-      self.postMessage({type:'checkpoint',purpose,payload:{schemaVersion:CHECKPOINT_VERSION, architecture:ARCHITECTURE_ID,
-        initializationSeed:options.seed,chars:job.chars,parameters,report:{...job.report,history,selectedEpoch:epoch}}});
+      const vocabulary = job.tokenizer ? {tokenizer:job.tokenizer} : {chars:job.chars};
+      self.postMessage({type:'checkpoint',purpose,payload:{schemaVersion:job.tokenizer ? BPE_CHECKPOINT_VERSION : CHECKPOINT_VERSION,
+        architecture:ARCHITECTURE_ID,initializationSeed:options.seed,...vocabulary,parameters,report:{...job.report,history,selectedEpoch:epoch}}});
     }
   } catch (error) {
     if (action === 'start') changeState('failed');

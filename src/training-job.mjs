@@ -1,10 +1,12 @@
 import {CONFIG, random, vocabulary} from './model.mjs';
 import {createTrainableModel, denseParameters, parameterCount} from './checkpoint.mjs';
 import {shuffled, trainingExample} from '../tools/dense-training.mjs';
+import {MERGE_START, trainBpe} from './bpe.mjs';
 
 export const JOB_LIMITS = Object.freeze({characters:5000, sentences:120, minimum:8, tokens:2400, vocabulary:768,
   epochs:30, batch:12, learningRate:0.03});
 export const JOB_DEFAULTS = Object.freeze({seed:84527, learningRate:0.003, epochs:12, batchSize:4, validationPercent:20});
+export const TOKENIZER_DEFAULTS = Object.freeze({tokenizerKind:'characters',bpeMerges:32,bpeBudget:290,bpeMinFrequency:2});
 
 export function prepareJob(text, settings) {
   const {seed,learningRate,epochs,batchSize,validationPercent} = settings;
@@ -27,9 +29,17 @@ export function prepareJob(text, settings) {
   const validationCount = Math.max(2,Math.ceil(order.length*validationPercent/100));
   const trainSentences = order.slice(validationCount);
   const validationSentences = order.slice(0,validationCount);
-  const chars = vocabulary(trainSentences);
-  if (chars.length+258 > JOB_LIMITS.vocabulary) throw new RangeError('训练词表超过 768 个词元，请减少不同字符。');
-  const model = createTrainableModel(chars,seed);
+  const tokenizerKind = settings.tokenizerKind ?? TOKENIZER_DEFAULTS.tokenizerKind;
+  let spec;
+  if (tokenizerKind === 'byte-bpe') {
+    const {bpeMerges,bpeBudget,bpeMinFrequency} = {...TOKENIZER_DEFAULTS,...settings};
+    const trained = trainBpe(trainSentences.join('\n'),{merges:bpeMerges,budget:bpeBudget,minFrequency:bpeMinFrequency});
+    spec = {kind:'byte-bpe',merges:trained.rules};
+  } else if (tokenizerKind === 'characters') {
+    spec = vocabulary(trainSentences);
+    if (spec.length+MERGE_START > JOB_LIMITS.vocabulary) throw new RangeError('训练词表超过 768 个词元，请减少不同字符。');
+  } else throw new RangeError('请使用字符回退或 Byte-level BPE 分词。');
+  const model = createTrainableModel(spec,seed);
   const encode = (sentence) => {
     if (model.tokens.encode(sentence).length + 1 > CONFIG.context) {
       throw new RangeError(`第 ${unique.get(sentence)} 行超过 ${CONFIG.context-1} 个词元。请缩短该行。`);
@@ -42,8 +52,10 @@ export function prepareJob(text, settings) {
   const trainTokens = count(train);
   const validationTokens = count(validation);
   if (trainTokens + validationTokens > JOB_LIMITS.tokens) throw new RangeError('训练与验证合计最多 2,400 个预测目标，请缩短语料。');
-  return {model,chars,train,validation,trainSentences,validationSentences,
+  const tokenizerCheckpoint = Array.isArray(spec) ? {chars:spec} : {tokenizer:spec};
+  return {model,...tokenizerCheckpoint,train,validation,trainSentences,validationSentences,
     report:{sources:['local-corpus'],shuffleSeed:seed,batchSize,learningRate,validationPercent,
+      tokenizerKind,
       trainSentences:train.length,validationSentences:validation.length,trainTokens,validationTokens},
     scale:{vocabulary:model.tokens.size,trainedParameters:parameterCount(denseParameters(model))}};
 }

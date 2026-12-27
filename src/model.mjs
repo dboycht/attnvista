@@ -1,11 +1,13 @@
+import {BYTE_START, MERGE_START, createBpeTokenizer} from './bpe.mjs';
+
 export const CONFIG = Object.freeze({width: 24, heads: 3, layers: 2, hidden: 48, experts: 3, context: 48});
 export const BOS = 0;
 export const EOS = 1;
 export const BACKBONE_SEED = 271828;
-const BYTE = 2;
-const FIRST_CHAR = BYTE + 256;
+const BYTE = BYTE_START;
+const FIRST_CHAR = MERGE_START;
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+const decoder = new TextDecoder('utf-8',{ignoreBOM:true});
 
 export function vocabulary(corpus) {
   const printable = Array.from({length: 95}, (_, i) => String.fromCharCode(32 + i));
@@ -36,7 +38,7 @@ export function tokenizer(chars) {
     }
     return result;
   };
-  return {encode, decode, label, size: FIRST_CHAR + chars.length};
+  return {kind:'characters',encode, decode, label, size: FIRST_CHAR + chars.length};
 }
 
 export function random(seed) {
@@ -90,8 +92,8 @@ export function positionalVector(position) {
   });
 }
 
-export function createModel(chars, readout, initializationSeed = BACKBONE_SEED) {
-  const tokens = tokenizer(chars);
+export function createModel(vocabularySpec, readout, initializationSeed = BACKBONE_SEED) {
+  const tokens = Array.isArray(vocabularySpec) ? tokenizer(vocabularySpec) : createBpeTokenizer(vocabularySpec.merges);
   const {width, hidden, layers, experts} = CONFIG;
   const next = random(initializationSeed);
   const matrix = (rows, cols, gain) => Array.from({length: rows}, () =>
