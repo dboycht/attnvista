@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdir, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 
@@ -8,7 +8,8 @@ const browserPath = process.env.BROWSER_BIN;
 assert.ok(browserPath, 'Set BROWSER_BIN to a Chromium-based browser executable');
 const profile = new URL('../.tmp/browser/', import.meta.url);
 const screenshots = new URL('../out/shots/', import.meta.url);
-await Promise.all([mkdir(profile, {recursive:true}), mkdir(screenshots, {recursive:true})]);
+const downloads = new URL(`../.tmp/downloads-${process.pid}/`, import.meta.url);
+await Promise.all([profile,screenshots,downloads].map((path) => mkdir(path,{recursive:true})));
 const browser = spawn(browserPath, [
   '--headless=new', '--disable-background-networking', '--no-first-run', '--no-default-browser-check',
   '--disable-extensions', '--disable-sync', '--remote-debugging-pipe',
@@ -70,9 +71,22 @@ try {
   };
   const byStage = (stage) => `[data-stage="${stage}"]`;
   const text = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? ''`);
+  async function download(filename) {
+    await click('#export-experiment');
+    for (let attempts=0; attempts<50; attempts++) {
+      try {
+        return JSON.parse(await readFile(new URL(filename,downloads),'utf8'));
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        await delay(100);
+      }
+    }
+    throw new Error(`Download missing: ${filename}`);
+  }
   await command('Page.enable');
   await command('Runtime.enable');
   await command('Log.enable');
+  await cdp('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:fileURLToPath(downloads)});
   await viewport(1440, 960);
   await command('Page.navigate',{url:process.env.ATTNVISTA_URL ?? 'http://127.0.0.1:4173/'});
   for (let attempts=0; attempts<50; attempts++) {
@@ -81,6 +95,13 @@ try {
   }
   assert.equal(await evaluate('document.title.startsWith("AttnVista")'), true);
   assert.equal(await evaluate('document.querySelectorAll(".matrix .cell").length'),121);
+  const attentionExport = await download('attnvista-attention-step-1.json');
+  assert.equal(attentionExport.schemaVersion,1);
+  assert.equal(attentionExport.prompt,'The sky is');
+  assert.equal(attentionExport.prefixTokens.length,11);
+  assert.equal(attentionExport.timeline.stage,'attention');
+  assert.equal(attentionExport.current.trace.logits.length,attentionExport.model.vocabularySize);
+  assert.equal(attentionExport.current.trace.layers[0].rows[0].attention[0].weights[0],1);
   await snap('attention-1440x960.png');
   await click(byStage('architecture'));
   assert.equal(await evaluate('document.querySelectorAll(".arch-block").length'),2);
@@ -169,6 +190,12 @@ try {
   await evaluate('document.querySelector(\'[data-pair-output="matrix"]\').scrollIntoView({block:"start"})');
   await snap('comparison-results-1440x960.png');
   await click('[data-pair="copy"]');
+  const compareExport = await download('attnvista-compare-step-1.json');
+  assert.equal(compareExport.timeline.stage,'compare');
+  assert.equal(compareExport.comparison.settings.seed,42);
+  assert.equal(compareExport.comparison.result.totalVariation,0);
+  assert.deepEqual(compareExport.comparison.result.a.trace.ids,attentionExport.current.trace.ids);
+  assert.deepEqual(compareExport.comparison.result.a.trace.logits,compareExport.comparison.result.b.trace.logits);
   assert.equal(await evaluate('document.querySelectorAll(".compare-metrics strong")[3].textContent'),'0.000');
   assert.equal(await evaluate('document.querySelectorAll(".compare-metrics strong")[4].textContent'),'0.0%');
   await change('.compare-config.b [name="strategy"]','greedy');

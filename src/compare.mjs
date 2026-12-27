@@ -214,5 +214,9 @@ export function createComparison() {
     output('prefix').textContent = `BOS · ${text || '∅'} · ${ids.length} 个词元`;
     update();
   }
-  return {show};
+  function snapshot() {
+    const [a,b] = forms().map(config);
+    return {settings:{a,b,seed:state.seed}, selection:{layer:state.layer,head:state.head,query:selected[0],key:selected[1],sort:state.sort}, result};
+  }
+  return {show,snapshot};
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
-import {BOS, compareConfigurations, createModel, forward, random, sample} from '../src/model.mjs';
+import {BOS, compareConfigurations, createModel, forward, random, sample, serializeExperiment} from '../src/model.mjs';
 
 const {chars,output} = JSON.parse(await readFile(new URL('../src/readout.json',import.meta.url)));
 const model = createModel(chars,output);
@@ -43,4 +43,16 @@ test('forward settings affect real logits and swapping sides reverses signed dif
     near(row.logitDelta,-swapped.rows[i].logitDelta);
     near(row.probabilityDelta,-swapped.rows[i].probabilityDelta);
   }
+});
+
+test('experiment export round-trips finite numbers, token IDs and real comparison deltas', () => {
+  const result = compareConfigurations(model,prefix,dense,{...dense,position:'none'},42);
+  const record = {prompt:'The sky is', settings:dense, comparison:result, scores:[-Infinity,0.123456789012345,Infinity]};
+  const parsed = JSON.parse(serializeExperiment(record));
+  assert.equal(parsed.schemaVersion,1);
+  assert.equal(parsed.prompt,record.prompt);
+  assert.deepEqual(parsed.settings,dense);
+  assert.deepEqual(parsed.comparison,result);
+  assert.deepEqual(parsed.comparison.a.trace.ids,prefix);
+  assert.deepEqual(parsed.scores,['-Infinity',0.123456789012345,'Infinity']);
 });

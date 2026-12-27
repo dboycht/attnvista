@@ -1,6 +1,7 @@
 export const CONFIG = Object.freeze({width: 24, heads: 3, layers: 2, hidden: 48, experts: 3, context: 48});
 export const BOS = 0;
 export const EOS = 1;
+export const BACKBONE_SEED = 271828;
 const BYTE = 2;
 const FIRST_CHAR = BYTE + 256;
 const encoder = new TextEncoder();
@@ -88,7 +89,7 @@ export function positionalVector(position) {
 export function createModel(chars, readout) {
   const tokens = tokenizer(chars);
   const {width, hidden, layers, experts} = CONFIG;
-  const next = random(271828);
+  const next = random(BACKBONE_SEED);
   const matrix = (rows, cols, gain) => Array.from({length: rows}, () =>
     Array.from({length: cols}, () => (2 * next() - 1) * gain / Math.sqrt(cols)));
   const expert = () => ({up: matrix(hidden, width, 1.6), down: matrix(width, hidden, 1.1)});
@@ -270,4 +271,13 @@ export function generate(model, prompt, settings = {}) {
     if (cached && i + 1 < maxNew) next = cached.append(choice.id);
   }
   return frames;
+}
+
+export function serializeExperiment(record) {
+  return JSON.stringify({schemaVersion:1, ...record}, (_, value) => {
+    if (value === Infinity) return 'Infinity';
+    if (value === -Infinity) return '-Infinity';
+    if (Number.isNaN(value)) return 'NaN';
+    return value;
+  }, 2) + '\n';
 }

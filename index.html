@@ -38,6 +38,8 @@
         <label class="timeline"><span id="step-label">生成步</span><input id="seek" aria-label="生成步" type="range" min="0" max="0" value="0"></label>
         <label class="speed"><span class="sr-only">播放速度</span><select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
         <button id="settings-toggle" aria-controls="settings" aria-expanded="false" type="button">⚙ <span>参数</span></button>
+        <button id="export-experiment" aria-label="导出当前实验 JSON" title="导出当前实验 JSON" type="button" disabled>↓ <span>JSON</span></button>
+        <span id="export-status" class="sr-only" role="status"></span>
       </section>
       <section class="panel settings" id="settings" aria-label="推理参数" hidden>
         <div class="settings-grid">

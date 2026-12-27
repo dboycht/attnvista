@@ -1,4 +1,4 @@
-import {BOS, EOS, CONFIG, createModel, forward, generate, softmax} from './model.mjs';
+import {BACKBONE_SEED, BOS, EOS, CONFIG, createModel, forward, generate, serializeExperiment, softmax} from './model.mjs';
 import {createComparison} from './compare.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -22,6 +22,7 @@ stages.compare = ['⇄', 'A/B 对比', '', '', '', '', ''];
 const flow = ['tokens', 'embedding', 'attention', 'ffn', 'logits', 'sampling'];
 const advanced = ['cache', 'moe', 'position', 'compare'];
 let model;
+let trainingMetadata;
 let frames = [];
 let settings;
 let activePrompt = '';
@@ -463,15 +464,43 @@ $('restart').addEventListener('click',() => { stop(); seek(0); start(); });
 $('play').addEventListener('click',() => { if (timer) stop(); else start(); });
 $('speed').addEventListener('change',() => { if (timer) { stop(); start(); } });
 
+$('export-experiment').addEventListener('click', () => {
+  const current = frame();
+  const record = {
+    model: {
+      name:'AttnVista Tiny', configuration:CONFIG, parameterCount:model.size, vocabularySize:model.tokens.size,
+      weights:{backbone:'seeded initialization', backboneSeed:BACKBONE_SEED, readout:'trained output projection and bias', training:trainingMetadata}
+    },
+    prompt:activePrompt,
+    inputTokens:model.tokens.encode(activePrompt),
+    prefixTokens:current.trace.ids.map((id, position) => ({id,position,label:model.tokens.label(id)})),
+    previousGeneratedTokens:frames.slice(0,frameIndex).map(({choice}) => choice.id),
+    timeline:{step:frameIndex+1, totalSteps:frames.length, playbackMode:$('play-mode').value, stage},
+    settings,
+    selection:{layer,head,query:qIndex(),key:kIndex(),matrixMode,logitMode,expertFocus},
+    current,
+    ...(stage === 'compare' ? {comparison:comparison.snapshot()} : {})
+  };
+  const url = URL.createObjectURL(new Blob([serializeExperiment(record)],{type:'application/json'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `attnvista-${stage}-step-${frameIndex+1}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url),30000);
+  $('export-status').textContent = '已交由浏览器保存实验记录。';
+});
+
 try {
   const response = await fetch(new URL('./readout.json',import.meta.url));
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const {chars, output, metadata} = await response.json();
   model = createModel(chars,output);
+  trainingMetadata = metadata;
   $('model-size').textContent = `${model.size.toLocaleString('en-US')} 个权重 · ${model.tokens.size} 个词元`;
   $('train-stats').textContent = `${metadata.sentences} 条短句 · 训练损失 ${metadata.initialLoss.toFixed(2)} → ${metadata.finalLoss.toFixed(2)}`;
   validatePrompt();
   run();
+  $('export-experiment').disabled = false;
 } catch (error) {
   ui.visual.textContent = '教学权重加载失败。请通过 pnpm start 启动后刷新页面。';
   ui.visual.setAttribute('aria-busy','false');

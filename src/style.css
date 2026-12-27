@@ -1435,3 +1435,9 @@ footer span {
 @media (max-width: 500px) {
   .compare-columns[data-pair-output="matrix"] { grid-template-columns: minmax(0,1fr); }
 }
+
+#export-experiment { padding: 0 8px; color: var(--mint-text); }
+@media (max-width: 650px) {
+  #export-experiment { padding: 0 4px; }
+  #export-experiment span { display: none; }
+}
