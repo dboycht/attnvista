@@ -1,5 +1,5 @@
 const fixed = (value) => value.toFixed(3);
-const colors = {train:'#68e7c4', validation:'#c5bdff', selected:'#ffce79'};
+const colors = {train:'#165d92', validation:'#5f4a96', selected:'#8c5611'};
 const metric = (value,label) => `<div class="metric"><strong>${value}</strong><span>${label}</span></div>`;
 
 export function trainingMarkup(report, parameterCount, epoch = report?.selectedEpoch) {
@@ -37,12 +37,12 @@ export function paintTraining(canvas, detail, report, epoch, selectedLabel = 'å·
   for (let i = 0; i <= 4; i++) {
     const loss = minY+i*(maxY-minY)/4;
     const level = y(loss);
-    ctx.strokeStyle = '#294045';
+    ctx.strokeStyle = '#d4dde5';
     ctx.beginPath();
     ctx.moveTo(bounds.left,level);
     ctx.lineTo(bounds.right,level);
     ctx.stroke();
-    ctx.fillStyle = '#9ab0b6';
+    ctx.fillStyle = '#4c5b69';
     ctx.fillText(loss.toFixed(1),bounds.left-8,level+5);
   }
   ctx.textAlign = 'center';

@@ -3,28 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0d161b">
+  <meta name="theme-color" content="#edf0f3">
   <title>AttnVista · Transformer 可视化实验台</title>
   <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="/" aria-label="AttnVista 首页"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Attn<span>Vista</span></a>
+    <a class="brand" href="/" aria-label="AttnVista 首页">AttnVista</a>
     <span class="top-divider"></span><span class="top-label">Transformer 可视化实验台</span>
-    <div class="top-meta"><button id="guide-open" type="button" aria-haspopup="dialog">学习路线</button><span class="local"><b></b>本地推理</span><label class="model-picker"><span class="sr-only">教学模型权重</span><select id="model-select" disabled><option value="readout">Tiny · 输出层训练</option><option value="dense">Tiny · 端到端训练</option></select></label></div>
+    <div class="top-meta"><button id="guide-open" type="button" aria-haspopup="dialog">学习路线</button><span class="local">本地推理</span><label class="model-picker"><span class="sr-only">教学模型权重</span><select id="model-select" disabled><option value="readout">Tiny · 输出层训练</option><option value="dense">Tiny · 端到端训练</option></select></label></div>
   </header>
   <div class="shell">
     <aside class="sidebar" aria-label="模型结构">
-      <div class="rail-title">模型流程 <span>PIPELINE</span></div>
+      <div class="rail-title">模型流程</div>
       <nav id="architecture-nav" aria-label="模型总览"></nav>
       <nav id="pipeline" aria-label="计算阶段"></nav>
       <div class="rail-title advanced-title">进阶实验</div>
       <nav id="experiments" aria-label="进阶实验"></nav>
-      <details class="model-card"><summary><span class="model-icon" aria-hidden="true">⬡</span><span><strong id="model-name">AttnVista Tiny</strong><small id="model-size">正在载入权重</small></span></summary><p id="model-description">输出层用自写中英短句训练。其余权重按固定种子初始化，适合观察推理计算。</p><div id="train-stats"></div></details>
+      <details class="model-card"><summary><span><strong id="model-name">AttnVista Tiny</strong><small id="model-size">正在载入权重</small></span></summary><p id="model-description">输出层用自写中英短句训练。其余权重按固定种子初始化，适合观察推理计算。</p><div id="train-stats"></div></details>
     </aside>
     <main>
       <section class="intro" aria-labelledby="page-title">
-        <div><p class="eyebrow"><span></span> INTERACTIVE TRANSFORMER LAB</p><h1 id="page-title">看见模型如何<span>生成下一个词元</span></h1><p class="subtitle">输入一段文字，沿着 Transformer 的计算路径，查看每一步的真实数值。</p></div>
+        <h1 id="page-title">推理工作台</h1>
         <div class="architecture" aria-label="模型结构规格"><div><strong>2</strong><span>Transformer 层</span></div><div><strong>3</strong><span>Attention 头</span></div><div><strong>24</strong><span>向量宽度</span></div></div>
       </section>
       <p id="model-status" role="status" hidden></p>

@@ -66,9 +66,9 @@ const quantLab = createQuantLab(escape);
 const usesTrainedBackbone = () => modelType !== 'readout';
 
 function nav(items) {
-  return items.map((id, i) => {
-    const [icon, name, subtitle] = stages[id];
-    return `<button type="button" class="nav-item" data-stage="${id}"><span class="nav-icon" aria-hidden="true">${icon}</span><span><span class="nav-name">${name}</span>${subtitle ? `<span class="nav-hint">${subtitle}</span>` : ''}</span>${subtitle ? `<span class="nav-index">0${i + 1}</span>` : ''}</button>`;
+  return items.map(id => {
+    const [, name, subtitle] = stages[id];
+    return `<button type="button" class="nav-item" data-stage="${id}"><span><span class="nav-name">${name}</span>${subtitle ? `<span class="nav-hint">${subtitle}</span>` : ''}</span></button>`;
   }).join('');
 }
 $('pipeline').innerHTML = nav(flow);
@@ -145,7 +145,7 @@ const controls = (title, action, options, current) => `<div class="controls" ari
 function vectors(items) {
   return `<div class="vectors">${items.map(([name, values]) => {
     const max = Math.max(...values.map(Math.abs), 0.001);
-    return `<div class="vector-row"><span class="caption">${name} <span class="mono">[${values.length}]</span></span><div class="vector-strip">${values.map((value, i) => `<span class="vector-cell" style="--heat:${Math.abs(value) / max};--accent:${value >= 0 ? '#258675' : '#545aa7'}" title="维度 ${i} · ${fixed(value, 8)}">${fixed(value, 1)}</span>`).join('')}</div></div>`;
+    return `<div class="vector-row"><span class="caption">${name} <span class="mono">[${values.length}]</span></span><div class="vector-strip">${values.map((value, i) => `<span class="vector-cell" style="--heat:${Math.abs(value) / max};--accent:${value >= 0 ? '#77a9c9' : '#a49ac9'}" title="维度 ${i} · ${fixed(value, 8)}">${fixed(value, 1)}</span>`).join('')}</div></div>`;
   }).join('')}</div>`;
 }
 
@@ -195,7 +195,7 @@ function showAttention() {
       const value = useScores ? attention.scores[c] ?? -Infinity : attention.weights[c] ?? 0;
       const heat = masked ? 0 : useScores ? 0.18 + 0.65 * ((value / finiteScale + 1) / 2) : Math.sqrt(value);
       const summary = masked ? '因果屏蔽' : useScores ? `分数 ${fixed(value, 6)}` : `权重 ${pct(value)}`;
-      return `<button type="button" class="cell" data-action="cell" data-value="${r}:${c}" data-masked="${masked}" data-selected="${r === qIndex() && c === kIndex()}" style="--heat:${Math.min(1,heat)};--cell-ink:${heat > 0.56 ? '#082a24' : '#d1eeea'}" title="查询 ${r} → 键 ${c} · ${summary}" aria-label="查询 ${r} 到键 ${c} · ${summary}">${masked ? '·' : useScores ? fixed(value, 1) : fixed(value, 2)}</button>`;
+      return `<button type="button" class="cell" data-action="cell" data-value="${r}:${c}" data-masked="${masked}" data-selected="${r === qIndex() && c === kIndex()}" style="--heat:${Math.min(1,heat)}" title="查询 ${r} → 键 ${c} · ${summary}" aria-label="查询 ${r} 到键 ${c} · ${summary}">${masked ? '·' : useScores ? fixed(value, 1) : fixed(value, 2)}</button>`;
     }).join('');
   }).join('');
   const attention = row().attention[head];
@@ -307,14 +307,14 @@ function drawPlane(id, title, before, after) {
   const ctx = canvas.getContext('2d');
   const origin = [160, 150];
   const length = Math.max(0.25, Math.hypot(...before.slice(0,2)), Math.hypot(...after.slice(0,2)));
-  ctx.fillStyle = '#101d23';
+  ctx.fillStyle = '#fff';
   ctx.fillRect(0,0,320,290);
-  ctx.strokeStyle = '#30474e';
+  ctx.strokeStyle = '#9caebe';
   ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(30,150); ctx.lineTo(290,150); ctx.moveTo(160,25); ctx.lineTo(160,274); ctx.stroke();
   ctx.beginPath(); ctx.arc(...origin,102,0,2*Math.PI); ctx.stroke();
-  ctx.font = '22px monospace'; ctx.fillStyle = '#a9bfc2'; ctx.fillText(`${title} [0,1]`,15,27);
-  [[before,'#8aabbb'],[after,'#68e7c4']].forEach(([vector,color]) => {
+  ctx.font = '22px monospace'; ctx.fillStyle = '#435564'; ctx.fillText(`${title} [0,1]`,15,27);
+  [[before,'#637888'],[after,'#165d92']].forEach(([vector,color]) => {
     const x = origin[0]+vector[0]*102/length;
     const y = origin[1]-vector[1]*102/length;
     const angle = Math.atan2(y-origin[1],x-origin[0]);
@@ -369,8 +369,7 @@ function render({keepFocus = false} = {}) {
     updateTransport();
     return;
   }
-  const index = flow.indexOf(stage);
-  ui.visual.innerHTML = `<div class="visual-heading"><h2><span class="stage-tag">${index >= 0 ? `0${index+1} / 06` : '实验'}</span>${title}${subtitle ? ` · ${subtitle}` : ''}</h2>${['attention','ffn','cache','moe','position'].includes(stage) ? layerControls() : ''}</div><div class="visual-body stage-in">${views[stage]()}</div>`;
+  ui.visual.innerHTML = `<div class="visual-heading"><h2>${title}${subtitle ? ` · ${subtitle}` : ''}</h2>${['attention','ffn','cache','moe','position'].includes(stage) ? layerControls() : ''}</div><div class="visual-body stage-in">${views[stage]()}</div>`;
   ui.visual.setAttribute('aria-busy','false');
   if (scroll) ui.visual.querySelector('.matrix-scroll')?.scrollTo(...scroll);
   if (focused?.action) Array.from(ui.visual.querySelectorAll('[data-action]')).find((button) =>

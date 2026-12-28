@@ -66,7 +66,7 @@ function chart(side, entry, layer, head, selected, tokens, context) {
     const brightness = Math.sqrt(weight);
     const active = selected[0] === i && selected[1] === j;
     const summary = j > i ? '屏蔽' : percent(weight);
-    return `<button class="cell" type="button" data-pair="cell" data-coordinate="${i}:${j}" data-selected="${active}" aria-pressed="${active}" data-masked="${j>i}" aria-label="${side} · 查询 ${i} 到键 ${j} · ${summary}" style="--heat:${brightness};--cell-ink:${brightness>0.56 ? '#082a24' : '#d1eeea'}">${j>i ? '·' : format(weight,2)}</button>`;
+    return `<button class="cell" type="button" data-pair="cell" data-coordinate="${i}:${j}" data-selected="${active}" aria-pressed="${active}" data-masked="${j>i}" aria-label="${side} · 查询 ${i} 到键 ${j} · ${summary}" style="--heat:${brightness}">${j>i ? '·' : format(weight,2)}</button>`;
   }).join('')).join('');
   return `<div class="chart compare-chart ${side.toLowerCase()}"><div class="section-line"><h3>${side} · Softmax 权重</h3><p data-pair-row-sum="${side}">行和 ${format(rowSum)}${ablated ? ' · 头输出已消融' : ''}</p></div><div class="matrix-scroll"><div class="matrix" style="--cells:${ids.length}">${headers}${cells}</div></div></div>`;
 }

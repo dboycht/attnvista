@@ -47,7 +47,7 @@ function plot(canvas, points, metric, selected) {
   ctx.clearRect(0,0,width,height);
   ctx.font = '15px monospace';
   if (!data.some(([value]) => Number.isFinite(value))) {
-    ctx.fillStyle = '#9ab0b6';
+    ctx.fillStyle = '#4c5b69';
     ctx.textAlign = 'center';
     ctx.fillText('等待计时样本',width/2,height/2);
     return;
@@ -59,15 +59,15 @@ function plot(canvas, points, metric, selected) {
   for (let i=0;i<=4;i++) {
     const value = ceiling*i/4;
     ctx.beginPath(); ctx.moveTo(band.left,y(value)); ctx.lineTo(band.right,y(value));
-    ctx.strokeStyle = '#2b4048'; ctx.lineWidth = 1; ctx.stroke();
-    ctx.fillStyle = '#a0b6b9';
+    ctx.strokeStyle = '#d4dde5'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = '#4c5b69';
     ctx.fillText(metric === 'time' ? format(value,2) : number(Math.round(value)),band.left-7,y(value)+4);
   }
   ctx.textAlign = 'center';
   points.forEach(({length},i) => { if (points.length < 7 || i%2 === 0 || i === points.length-1) ctx.fillText(String(length),x(i),height-14); });
   ctx.beginPath(); ctx.moveTo(x(selected),band.top); ctx.lineTo(x(selected),band.bottom);
   ctx.strokeStyle = '#6a858b'; ctx.setLineDash([3,4]); ctx.stroke(); ctx.setLineDash([]);
-  ['#68e7c4','#c5bdff'].forEach((color,path) => {
+  ['#165d92','#5f4a96'].forEach((color,path) => {
     if (metric === 'time' && points.length > 1) {
       const key = path ? 'full' : 'cached';
       ctx.beginPath();
